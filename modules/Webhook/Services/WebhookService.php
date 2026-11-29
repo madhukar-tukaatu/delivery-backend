@@ -38,7 +38,7 @@ class WebhookService
 
             $signature = $webhook->secret ? hash_hmac('sha256', json_encode($payload), $webhook->secret) : null;
 
-            WebhookDeliveryLog::create([
+            $log = WebhookDeliveryLog::create([
                 'merchant_id' => $shipment->merchant_id,
                 'shipment_id' => $shipment->id,
                 'event' => $event,
@@ -48,6 +48,14 @@ class WebhookService
                 'status' => 'pending',
                 'next_retry_at' => now(),
             ]);
+
+            try {
+                \Modules\Webhook\Jobs\SendWebhookJob::dispatch($log->id)
+                    ->afterCommit()
+                    ->onQueue('webhooks');
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::info('webhook.dispatch_skipped', ['log_id' => $log->id, 'error' => $e->getMessage()]);
+            }
         }
     }
 

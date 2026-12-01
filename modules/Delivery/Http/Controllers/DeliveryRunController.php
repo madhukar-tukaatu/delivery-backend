@@ -60,8 +60,9 @@ class DeliveryRunController extends Controller
         }
 
         $perPage = min(max((int) $request->input('per_page', 15), 1), 100);
-        $page = $q->orderByRaw("FIELD(status, 'completed', 'out_for_delivery', 'assigned', 'open', 'closed', 'cancelled')")
-            ->latest('id')->paginate($perPage);
+        $page = $q->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->paginate($perPage);
         $page->setCollection($page->getCollection()->map(fn (DeliveryRun $r) => $this->runs->summarize($r)));
 
         return ApiResponse::success($page);

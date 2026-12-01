@@ -155,44 +155,54 @@ class CleanupShipmentOrphansCommand extends Command
             }
 
             if (Schema::hasTable('pickup_runs') && Schema::hasTable('pickup_run_items')) {
-                DB::statement("
-                    UPDATE pickup_runs pr
-                    SET
-                      expected_count = (SELECT COUNT(*) FROM pickup_run_items pri WHERE pri.pickup_run_id = pr.id AND pri.status != 'removed'),
-                      picked_up_count = (SELECT COUNT(*) FROM pickup_run_items pri WHERE pri.pickup_run_id = pr.id AND pri.status = 'picked_up'),
-                      failed_count = (SELECT COUNT(*) FROM pickup_run_items pri WHERE pri.pickup_run_id = pr.id AND pri.status = 'failed')
-                ");
-            }
+                $prSets = [];
+                if (Schema::hasColumn('pickup_runs', 'expected_count')) {
+                    $prSets[] = "expected_count = (SELECT COUNT(*) FROM pickup_run_items pri WHERE pri.pickup_run_id = pr.id AND pri.status != 'removed')";
+                }
+                if (Schema::hasColumn('pickup_runs', 'picked_up_count')) {
+                    $prSets[] = "picked_up_count = (SELECT COUNT(*) FROM pickup_run_items pri WHERE pri.pickup_run_id = pr.id AND pri.status = 'picked_up')";
+                }
+                if (Schema::hasColumn('pickup_runs', 'failed_count')) {
+                    $prSets[] = "failed_count = (SELECT COUNT(*) FROM pickup_run_items pri WHERE pri.pickup_run_id = pr.id AND pri.status = 'failed')";
+                }
+                if ($prSets !== []) {
+                    DB::statement('UPDATE pickup_runs pr SET ' . implode(', ', $prSets));
+                }
 
-            if (Schema::hasTable('delivery_runs') && Schema::hasTable('delivery_run_items')) {
-                DB::statement("
-                    UPDATE delivery_runs dr
-                    SET
-                      expected_count = (SELECT COUNT(*) FROM delivery_run_items dri WHERE dri.delivery_run_id = dr.id AND dri.status != 'removed'),
-                      delivered_count = (SELECT COUNT(*) FROM delivery_run_items dri WHERE dri.delivery_run_id = dr.id AND dri.status = 'delivered'),
-                      failed_count = (SELECT COUNT(*) FROM delivery_run_items dri WHERE dri.delivery_run_id = dr.id AND dri.status = 'failed'),
-                      returned_count = (SELECT COUNT(*) FROM delivery_run_items dri WHERE dri.delivery_run_id = dr.id AND dri.status != 'removed' AND dri.outcome = 'returned'),
-                      reattempt_count = (SELECT COUNT(*) FROM delivery_run_items dri WHERE dri.delivery_run_id = dr.id AND dri.status != 'removed' AND dri.outcome = 'reattempt'),
-                      cod_expected = COALESCE((SELECT ROUND(SUM(dri.cod_amount), 2) FROM delivery_run_items dri WHERE dri.delivery_run_id = dr.id AND dri.status != 'removed'), 0),
-                      cod_collected = COALESCE((SELECT ROUND(SUM(CASE WHEN dri.status = 'delivered' AND dri.payment_method = 'cash' THEN dri.collected_amount ELSE 0 END), 2) FROM delivery_run_items dri WHERE dri.delivery_run_id = dr.id AND dri.status != 'removed'), 0),
-                      online_collected = COALESCE((SELECT ROUND(SUM(CASE WHEN dri.status = 'delivered' AND dri.payment_method = 'online' THEN dri.collected_amount ELSE 0 END), 2) FROM delivery_run_items dri WHERE dri.delivery_run_id = dr.id AND dri.status != 'removed'), 0)
-                ");
-
-                DB::statement("
-                    UPDATE delivery_runs dr
-                    SET status = 'cancelled', cancelled_at = COALESCE(cancelled_at, NOW())
-                    WHERE status NOT IN ('closed', 'cancelled')
-                      AND (SELECT COUNT(*) FROM delivery_run_items dri WHERE dri.delivery_run_id = dr.id AND dri.status != 'removed') = 0
-                ");
-            }
-
-            if (Schema::hasTable('pickup_runs') && Schema::hasTable('pickup_run_items')) {
                 DB::statement("
                     UPDATE pickup_runs pr
                     SET status = 'cancelled'
                     WHERE status NOT IN ('closed', 'cancelled')
                       AND (SELECT COUNT(*) FROM pickup_run_items pri WHERE pri.pickup_run_id = pr.id AND pri.status != 'removed') = 0
                 ");
+            }
+
+            if (Schema::hasTable('delivery_runs') && Schema::hasTable('delivery_run_items')) {
+                $drSets = [
+                    "expected_count = (SELECT COUNT(*) FROM delivery_run_items dri WHERE dri.delivery_run_id = dr.id AND dri.status != 'removed')",
+                    "delivered_count = (SELECT COUNT(*) FROM delivery_run_items dri WHERE dri.delivery_run_id = dr.id AND dri.status = 'delivered')",
+                    "failed_count = (SELECT COUNT(*) FROM delivery_run_items dri WHERE dri.delivery_run_id = dr.id AND dri.status = 'failed')",
+                    "returned_count = (SELECT COUNT(*) FROM delivery_run_items dri WHERE dri.delivery_run_id = dr.id AND dri.status != 'removed' AND dri.outcome = 'returned')",
+                    "cod_expected = COALESCE((SELECT ROUND(SUM(dri.cod_amount), 2) FROM delivery_run_items dri WHERE dri.delivery_run_id = dr.id AND dri.status != 'removed'), 0)",
+                    "cod_collected = COALESCE((SELECT ROUND(SUM(CASE WHEN dri.status = 'delivered' AND dri.payment_method = 'cash' THEN dri.collected_amount ELSE 0 END), 2) FROM delivery_run_items dri WHERE dri.delivery_run_id = dr.id AND dri.status != 'removed'), 0)",
+                ];
+                if (Schema::hasColumn('delivery_runs', 'reattempt_count')) {
+                    $drSets[] = "reattempt_count = (SELECT COUNT(*) FROM delivery_run_items dri WHERE dri.delivery_run_id = dr.id AND dri.status != 'removed' AND dri.outcome = 'reattempt')";
+                }
+                if (Schema::hasColumn('delivery_runs', 'online_collected')) {
+                    $drSets[] = "online_collected = COALESCE((SELECT ROUND(SUM(CASE WHEN dri.status = 'delivered' AND dri.payment_method = 'online' THEN dri.collected_amount ELSE 0 END), 2) FROM delivery_run_items dri WHERE dri.delivery_run_id = dr.id AND dri.status != 'removed'), 0)";
+                }
+                DB::statement('UPDATE delivery_runs dr SET ' . implode(', ', $drSets));
+
+                $cancelSets = ["status = 'cancelled'"];
+                if (Schema::hasColumn('delivery_runs', 'cancelled_at')) {
+                    $cancelSets[] = 'cancelled_at = COALESCE(cancelled_at, NOW())';
+                }
+                DB::statement(
+                    'UPDATE delivery_runs dr SET ' . implode(', ', $cancelSets) . "
+                    WHERE status NOT IN ('closed', 'cancelled')
+                      AND (SELECT COUNT(*) FROM delivery_run_items dri WHERE dri.delivery_run_id = dr.id AND dri.status != 'removed') = 0"
+                );
             }
 
             if (Schema::hasTable('marketplace_bills') && Schema::hasTable('invoices') && Schema::hasColumn('marketplace_bills', 'total_amount')) {
@@ -215,11 +225,21 @@ class CleanupShipmentOrphansCommand extends Command
                 }
             }
 
-            if (Schema::hasTable('inter_branch_statements') && Schema::hasTable('inter_branch_statement_lines') && Schema::hasColumn('inter_branch_statements', 'total_amount')) {
-                DB::statement('
-                    UPDATE inter_branch_statements ibs
-                    SET total_amount = COALESCE((SELECT ROUND(SUM(l.amount), 2) FROM inter_branch_statement_lines l WHERE l.inter_branch_statement_id = ibs.id), 0)
-                ');
+            if (
+                Schema::hasTable('inter_branch_statements')
+                && Schema::hasTable('inter_branch_statement_lines')
+                && Schema::hasColumn('inter_branch_statement_lines', 'statement_id')
+            ) {
+                $ibsSets = [];
+                if (Schema::hasColumn('inter_branch_statements', 'total_amount')) {
+                    $ibsSets[] = 'total_amount = COALESCE((SELECT ROUND(SUM(l.amount), 2) FROM inter_branch_statement_lines l WHERE l.statement_id = ibs.id), 0)';
+                }
+                if (Schema::hasColumn('inter_branch_statements', 'line_count')) {
+                    $ibsSets[] = 'line_count = (SELECT COUNT(*) FROM inter_branch_statement_lines l WHERE l.statement_id = ibs.id)';
+                }
+                if ($ibsSets !== []) {
+                    DB::statement('UPDATE inter_branch_statements ibs SET ' . implode(', ', $ibsSets));
+                }
             }
         });
 

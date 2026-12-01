@@ -9,6 +9,7 @@ use App\Support\ApiResponse;
 use App\Support\CourierStatus;
 use Illuminate\Http\Request;
 use Modules\Shipment\Models\Shipment;
+use Modules\Shipment\Services\ShipmentDeletionService;
 use Modules\Shipment\Services\ShipmentReturnService;
 use Modules\Shipment\Services\ShipmentService;
 
@@ -902,6 +903,41 @@ final class ShipmentController extends Controller
                 'routeSteps.toBranch',
             ]),
             'Shipment updated.'
+        );
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | DELETE IMPACT & DESTROY
+    |--------------------------------------------------------------------------
+    */
+
+    public function deleteImpact(
+        Request $request,
+        Shipment $shipment,
+        ShipmentDeletionService $deletionService
+    ) {
+        $this->authorizeShipment($request, $shipment);
+
+        return ApiResponse::success(
+            $deletionService->analyzeImpact($shipment),
+            'Shipment deletion impact analyzed.'
+        );
+    }
+
+    public function destroy(
+        Request $request,
+        Shipment $shipment,
+        ShipmentDeletionService $deletionService
+    ) {
+        $this->authorizeShipment($request, $shipment);
+
+        $force = $request->boolean('force', false);
+        $impact = $deletionService->delete($shipment, $request->user(), $force);
+
+        return ApiResponse::success(
+            $impact,
+            'Shipment deleted successfully.'
         );
     }
 

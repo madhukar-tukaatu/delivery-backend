@@ -249,4 +249,60 @@ class InterBranchStatementController extends Controller
             abort_unless($isTo, 403, 'Only the receiving branch can do this.');
         }
     }
+
+    public function update(Request $request, InterBranchStatement $statement)
+    {
+        $this->authorizeStatement($request, $statement);
+
+        $data = $request->validate([
+            'notes' => ['nullable', 'string', 'max:1000'],
+        ]);
+
+        $statement->update(array_filter($data, fn ($v) => $v !== null));
+
+        return ApiResponse::success($statement->fresh(['fromBranch', 'toBranch', 'lines']), 'Inter-branch statement updated.');
+    }
+
+    public function deleteImpact(Request $request, InterBranchStatement $statement)
+    {
+        $this->authorizeStatement($request, $statement);
+
+        $linesCount = $statement->lines()->count();
+        $blocking = [];
+        $warnings = [];
+
+        if (in_array((string) $statement->status, ['issued', 'paid', 'received'], true)) {
+            $blocking[] = "Inter-branch statement " . ($statement->statement_number ?? "#{$statement->id}") . " is {$statement->status}.";
+        }
+        if ($linesCount > 0) {
+            $warnings[] = "{$linesCount} shipment share line(s) will be unlinked and available for future statements.";
+        }
+
+        return ApiResponse::success([
+            'can_delete' => empty($blocking),
+            'requires_force' => ! empty($blocking),
+            'blocking_reasons' => $blocking,
+            'warnings' => $warnings,
+            'impact' => ['lines_count' => $linesCount],
+        ]);
+    }
+
+    public function destroy(Request $request, InterBranchStatement $statement)
+    {
+        $this->authorizeStatement($request, $statement);
+
+        $user = $request->user();
+        $force = $request->boolean('force', false);
+
+        if (in_array((string) $statement->status, ['issued', 'paid', 'received'], true) && ! ($force && $user->isSuperAdmin())) {
+            return ApiResponse::error("Cannot delete {$statement->status} statement without Super Admin force delete.", 422);
+        }
+
+        \Illuminate\Support\Facades\DB::transaction(function () use ($statement): void {
+            $statement->lines()->delete();
+            $statement->delete();
+        });
+
+        return ApiResponse::success(null, 'Inter-branch statement deleted.');
+    }
 }

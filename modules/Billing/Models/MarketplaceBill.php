@@ -3,6 +3,7 @@
 namespace Modules\Billing\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Modules\Branch\Models\Branch;
@@ -22,6 +23,8 @@ use Modules\Setting\Models\Marketplace;
  */
 class MarketplaceBill extends Model
 {
+    use SoftDeletes;
+
     /** Not fully paid and not cancelled: invoices stay locked to the bill. */
     public const OPEN_STATUSES = ['draft', 'sent', 'partially_paid', 'reopened'];
 

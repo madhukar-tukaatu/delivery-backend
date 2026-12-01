@@ -169,12 +169,13 @@ class CleanupShipmentOrphansCommand extends Command
                     UPDATE delivery_runs dr
                     SET
                       expected_count = (SELECT COUNT(*) FROM delivery_run_items dri WHERE dri.delivery_run_id = dr.id AND dri.status != 'removed'),
-                      delivered_count = (SELECT COUNT(*) FROM delivery_run_items dri WHERE dri.delivery_run_id = dr.id AND dri.status != 'removed' AND dri.outcome = 'delivered'),
-                      failed_count = (SELECT COUNT(*) FROM delivery_run_items dri WHERE dri.delivery_run_id = dr.id AND dri.status != 'removed' AND dri.outcome = 'failed'),
+                      delivered_count = (SELECT COUNT(*) FROM delivery_run_items dri WHERE dri.delivery_run_id = dr.id AND dri.status = 'delivered'),
+                      failed_count = (SELECT COUNT(*) FROM delivery_run_items dri WHERE dri.delivery_run_id = dr.id AND dri.status = 'failed'),
                       returned_count = (SELECT COUNT(*) FROM delivery_run_items dri WHERE dri.delivery_run_id = dr.id AND dri.status != 'removed' AND dri.outcome = 'returned'),
                       reattempt_count = (SELECT COUNT(*) FROM delivery_run_items dri WHERE dri.delivery_run_id = dr.id AND dri.status != 'removed' AND dri.outcome = 'reattempt'),
-                      cod_expected = COALESCE((SELECT ROUND(SUM(dri.cod_expected), 2) FROM delivery_run_items dri WHERE dri.delivery_run_id = dr.id AND dri.status != 'removed'), 0),
-                      cod_collected = COALESCE((SELECT ROUND(SUM(dri.cod_collected), 2) FROM delivery_run_items dri WHERE dri.delivery_run_id = dr.id AND dri.status != 'removed'), 0)
+                      cod_expected = COALESCE((SELECT ROUND(SUM(dri.cod_amount), 2) FROM delivery_run_items dri WHERE dri.delivery_run_id = dr.id AND dri.status != 'removed'), 0),
+                      cod_collected = COALESCE((SELECT ROUND(SUM(CASE WHEN dri.status = 'delivered' AND dri.payment_method = 'cash' THEN dri.collected_amount ELSE 0 END), 2) FROM delivery_run_items dri WHERE dri.delivery_run_id = dr.id AND dri.status != 'removed'), 0),
+                      online_collected = COALESCE((SELECT ROUND(SUM(CASE WHEN dri.status = 'delivered' AND dri.payment_method = 'online' THEN dri.collected_amount ELSE 0 END), 2) FROM delivery_run_items dri WHERE dri.delivery_run_id = dr.id AND dri.status != 'removed'), 0)
                 ");
 
                 DB::statement("

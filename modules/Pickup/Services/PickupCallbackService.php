@@ -170,10 +170,110 @@ final class PickupCallbackService
     */
     public function pickupCollected(PickupRequest $pickup): void
     {
+        $merchantId = (int) $pickup->merchant_id;
+        if ($merchantId <= 0) {
+            return;
+        }
+
+        $collected = $pickup->shipments()
+            ->wherePivotNull('removed_at')
+            ->where('shipments.status', '!=', 'cancelled')
+            ->get(['shipments.id', 'shipments.tracking_number']);
+
+        $detachedIds = \Illuminate\Support\Facades\DB::table('pickup_request_shipments')
+            ->where('pickup_request_id', $pickup->id)
+            ->whereNotNull('removed_at')
+            ->pluck('shipment_id')
+            ->map(fn ($id) => (int) $id)
+            ->values()
+            ->all();
+
+        $payload = [
+            'event_id' => $this->eventId('pickup.collected'),
+            'event' => 'pickup.collected',
+            'occurred_at' => $this->now(),
+            'merchant_id' => $merchantId,
+            'pickup' => [
+                'id' => (int) $pickup->id,
+                'request_number' => $pickup->request_number,
+                'store_reference' => $pickup->store_reference,
+                'status' => $pickup->status,
+                'pickup_location_id' => $pickup->pickup_location_id !== null
+                    ? (int) $pickup->pickup_location_id
+                    : null,
+                'rider' => $this->riderPayload($pickup),
+                'collected_shipment_ids' => $collected->pluck('id')->map(fn ($id) => (int) $id)->values()->all(),
+                'collected_tracking_numbers' => $collected->pluck('tracking_number')->values()->all(),
+                'detached_shipment_ids' => $detachedIds,
+            ],
+        ];
+
+        $this->dispatch($merchantId, $payload);
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | pickup.cancelled
+    |--------------------------------------------------------------------------
+    */
+    public function pickupCancelled(PickupRequest $pickup, ?string $reason = null): void
+    {
         $this->dispatchPickupEvent(
             pickup: $pickup,
-            event: 'pickup.collected',
+            event: 'pickup.cancelled',
+            extra: $reason !== null ? ['reason' => $reason] : [],
         );
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | pickup.failed
+    |--------------------------------------------------------------------------
+    */
+    public function pickupFailed(PickupRequest $pickup, ?string $reason = null): void
+    {
+        $this->dispatchPickupEvent(
+            pickup: $pickup,
+            event: 'pickup.failed',
+            extra: $reason !== null ? ['reason' => $reason] : [],
+        );
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | pickup.shipment_detached
+    |--------------------------------------------------------------------------
+    */
+    public function shipmentDetached(
+        PickupRequest $pickup,
+        Shipment $shipment,
+        string $reason,
+    ): void {
+        $merchantId = (int) $pickup->merchant_id;
+        if ($merchantId <= 0) {
+            return;
+        }
+
+        $payload = [
+            'event_id' => $this->eventId('pickup.shipment_detached'),
+            'event' => 'pickup.shipment_detached',
+            'occurred_at' => $this->now(),
+            'merchant_id' => $merchantId,
+            'pickup' => [
+                'id' => (int) $pickup->id,
+                'request_number' => $pickup->request_number,
+                'store_reference' => $pickup->store_reference,
+                'status' => $pickup->status,
+            ],
+            'shipment' => [
+                'id' => (int) $shipment->id,
+                'tracking_number' => $shipment->tracking_number,
+                'status' => $shipment->status,
+            ],
+            'reason' => $reason,
+        ];
+
+        $this->dispatch($merchantId, $payload);
     }
 
     /*
@@ -300,6 +400,14 @@ final class PickupCallbackService
                 $this->pickupCompleted($pickup);
                 break;
 
+            case 'pickup.cancelled':
+                $this->pickupCancelled($pickup);
+                break;
+
+            case 'pickup.failed':
+                $this->pickupFailed($pickup, $pickup->failed_reason);
+                break;
+
             case 'shipment.collected':
                 if ($shipment === null) {
                     throw new \InvalidArgumentException(
@@ -334,6 +442,7 @@ final class PickupCallbackService
     private function dispatchPickupEvent(
         PickupRequest $pickup,
         string $event,
+        array $extra = [],
     ): void {
         $merchantId = (int) $pickup->merchant_id;
 
@@ -346,7 +455,7 @@ final class PickupCallbackService
             'event' => $event,
             'occurred_at' => $this->now(),
             'merchant_id' => $merchantId,
-            'pickup' => [
+            'pickup' => array_merge([
                 'id' => (int) $pickup->id,
                 'request_number' => $pickup->request_number,
                 'store_reference' => $pickup->store_reference,
@@ -355,7 +464,7 @@ final class PickupCallbackService
                     ? (int) $pickup->pickup_location_id
                     : null,
                 'rider' => $this->riderPayload($pickup),
-            ],
+            ], $extra),
         ];
 
         $this->dispatch($merchantId, $payload);

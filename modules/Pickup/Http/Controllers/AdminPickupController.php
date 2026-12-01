@@ -852,6 +852,43 @@ final class AdminPickupController extends Controller
 
     /*
     |--------------------------------------------------------------------------
+    | DETACH UNCOLLECTED SHIPMENT
+    |--------------------------------------------------------------------------
+    */
+
+    public function detachShipment(
+        Request $request,
+        PickupRequest $pickup,
+        int $shipment
+    ): JsonResponse {
+        $this->authorizePickup($request, $pickup);
+
+        $validated = $request->validate([
+            'reason' => ['nullable', 'string', 'max:1000'],
+        ]);
+
+        $shipmentModel = Shipment::query()->whereKey($shipment)->first();
+        if (! $shipmentModel) {
+            return ApiResponse::error('Shipment not found.', 404);
+        }
+
+        $updatedPickup = $this->pickupRequestService->detachUncollectedShipment(
+            pickup: $pickup,
+            shipment: $shipmentModel,
+            actor: $request->user(),
+            reason: trim((string) ($validated['reason'] ?? '')) ?: 'Detached by branch manager (not collected)'
+        );
+
+        $this->pickupRequestService->attachCustody($updatedPickup);
+
+        return ApiResponse::success(
+            ['pickup' => $updatedPickup],
+            'Uncollected shipment detached from pickup.'
+        );
+    }
+
+    /*
+    |--------------------------------------------------------------------------
     | RESEND CALLBACK
     |--------------------------------------------------------------------------
     |

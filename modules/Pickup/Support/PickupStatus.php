@@ -78,7 +78,6 @@ final class PickupStatus
             self::ACCEPTED,
             self::STARTED,
             self::ARRIVED,
-            self::COLLECTED,
         ];
     }
 

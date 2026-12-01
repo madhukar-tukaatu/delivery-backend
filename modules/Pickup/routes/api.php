@@ -56,6 +56,14 @@ Route::prefix('v1/gateway')
                 'show',
             ]
         )->name('pickups.show');
+
+        Route::post(
+            'pickups/{requestNumber}/cancel',
+            [
+                GatewayPickupController::class,
+                'cancel',
+            ]
+        )->name('pickups.cancel');
     });
 
 /*
@@ -269,6 +277,18 @@ Route::prefix('v1/admin')
                 'route.permission:pickups.receive',
             ])
             ->name('pickups.shipments.reject');
+
+        Route::post(
+            'pickups/{pickup}/shipments/{shipment}/detach',
+            [
+                AdminPickupController::class,
+                'detachShipment',
+            ]
+        )
+            ->middleware([
+                'route.permission:pickups.receive',
+            ])
+            ->name('pickups.shipments.detach');
 
         // Fix pickup status: preview / apply (see AdminPickupController::reconcile).
         Route::post(
@@ -491,6 +511,18 @@ Route::prefix('v1/staff')
                 'route.permission:pickups.collect',
             ])
             ->name('pickups.shipments.collect');
+
+        Route::post(
+            'pickups/{pickup}/shipments/{shipment}/detach',
+            [
+                PickupController::class,
+                'detachShipment',
+            ]
+        )
+            ->middleware([
+                'route.permission:pickups.collect',
+            ])
+            ->name('pickups.shipments.detach');
 
         /*
         |--------------------------------------------------------------------------

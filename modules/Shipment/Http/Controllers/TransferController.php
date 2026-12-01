@@ -2739,11 +2739,18 @@ final class TransferController extends Controller
             });
         }
 
-        $inTransitTrs = $inTransitQuery->limit(20)->get()->map(function ($tr) {
+        $toCarbon = static fn ($val): ?\Illuminate\Support\Carbon => $val
+            ? ($val instanceof \Carbon\CarbonInterface
+                ? \Illuminate\Support\Carbon::instance($val)
+                : \Illuminate\Support\Carbon::parse((string) $val))
+            : null;
+
+        $inTransitTrs = $inTransitQuery->limit(20)->get()->map(function ($tr) use ($toCarbon) {
             $expected = (int) ($tr->expected_count ?: $tr->items()->count());
             $estHours = (float) ($tr->estimated_hours ?: 4.0);
-            $dispatchedAt = $tr->dispatched_at;
-            $eta = $tr->estimated_arrival_at ?: ($dispatchedAt ? (clone $dispatchedAt)->addMinutes((int) ($estHours * 60)) : null);
+            $dispatchedAt = $toCarbon($tr->dispatched_at);
+            $eta = $toCarbon($tr->estimated_arrival_at)
+                ?: ($dispatchedAt ? $dispatchedAt->copy()->addMinutes((int) ($estHours * 60)) : null);
 
             return [
                 'id' => $tr->id,
@@ -2777,7 +2784,7 @@ final class TransferController extends Controller
             ->where('status', 'open')
             ->with(['fromBranch:id,name,code,city', 'toBranch:id,name,code,city'])
             ->get()
-            ->map(function ($tr) {
+            ->map(function ($tr) use ($toCarbon) {
                 return [
                     'id' => $tr->id,
                     'transfer_number' => $tr->transfer_number,
@@ -2785,7 +2792,7 @@ final class TransferController extends Controller
                     'to_branch_name' => $tr->toBranch?->name,
                     'parcel_count' => (int) $tr->items()->count(),
                     'vehicle_type' => $tr->vehicle_type ?: 'van',
-                    'updated_at' => $tr->updated_at?->toISOString(),
+                    'updated_at' => $toCarbon($tr->updated_at)?->toISOString(),
                 ];
             });
 

@@ -149,6 +149,21 @@ Route::prefix('v1/admin')
             ->middleware(['route.permission:pickups.assign'])
             ->name('pickups.runs.cancel.assign');
 
+        Route::put('pickups/runs/{run}', [PickupRunController::class, 'update'])
+            ->whereNumber('run')
+            ->middleware(['route.permission'])
+            ->name('pickups.runs.update');
+
+        Route::get('pickups/runs/{run}/delete-impact', [PickupRunController::class, 'deleteImpact'])
+            ->whereNumber('run')
+            ->middleware(['route.permission'])
+            ->name('pickups.runs.delete_impact.delete');
+
+        Route::delete('pickups/runs/{run}', [PickupRunController::class, 'destroy'])
+            ->whereNumber('run')
+            ->middleware(['route.permission'])
+            ->name('pickups.runs.destroy');
+
         Route::post('pickups/runs/{run}/receive-shipment', [PickupRunController::class, 'receiveShipment'])
             ->whereNumber('run')
             ->middleware(['route.permission:pickups.assign'])
@@ -205,6 +220,42 @@ Route::prefix('v1/admin')
                 'route.permission:pickups.view',
             ])
             ->name('pickups.show');
+
+        Route::put(
+            'pickups/{pickup}',
+            [
+                AdminPickupController::class,
+                'update',
+            ]
+        )
+            ->middleware([
+                'route.permission',
+            ])
+            ->name('pickups.update');
+
+        Route::get(
+            'pickups/{pickup}/delete-impact',
+            [
+                AdminPickupController::class,
+                'deleteImpact',
+            ]
+        )
+            ->middleware([
+                'route.permission',
+            ])
+            ->name('pickups.delete_impact.delete');
+
+        Route::delete(
+            'pickups/{pickup}',
+            [
+                AdminPickupController::class,
+                'destroy',
+            ]
+        )
+            ->middleware([
+                'route.permission',
+            ])
+            ->name('pickups.destroy');
 
         Route::get(
             'pickups/{pickup}/assignable-staff',

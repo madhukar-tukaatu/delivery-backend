@@ -13,7 +13,7 @@ class UserController extends Controller
 {
     public function index(Request $request)
     {
-        $query = User::query()->with(['branch', 'merchant', 'roles:id,name,label'])->latest();
+        $query = User::query()->with(['branch', 'merchant', 'roles:id,name,label', 'permissions:id,name,group'])->latest();
         if ($request->filled('q')) {
             $q = $request->q;
             $query->where(function ($x) use ($q) {
@@ -39,6 +39,8 @@ class UserController extends Controller
             'branch_id' => ['nullable', 'exists:branches,id'],
             'merchant_id' => ['nullable', 'exists:merchants,id'],
             'is_active' => ['nullable', 'boolean'],
+            'permissions' => ['nullable', 'array'],
+            'permissions.*' => ['string', 'exists:permissions,name'],
         ]);
 
         $user = User::create([
@@ -52,8 +54,11 @@ class UserController extends Controller
             'is_active' => $data['is_active'] ?? true,
         ]);
         $user->syncRoles([$data['role']]);
+        if (array_key_exists('permissions', $data)) {
+            $user->syncPermissions($data['permissions'] ?? []);
+        }
 
-        return ApiResponse::success($user->load(['branch', 'merchant', 'roles:id,name,label']), 'User created.', 201);
+        return ApiResponse::success($user->load(['branch', 'merchant', 'roles:id,name,label', 'permissions:id,name,group']), 'User created.', 201);
     }
 
     public function show(User $user)
@@ -72,6 +77,8 @@ class UserController extends Controller
             'branch_id' => ['nullable', 'exists:branches,id'],
             'merchant_id' => ['nullable', 'exists:merchants,id'],
             'is_active' => ['nullable', 'boolean'],
+            'permissions' => ['nullable', 'array'],
+            'permissions.*' => ['string', 'exists:permissions,name'],
         ]);
 
         $payload = [
@@ -89,8 +96,11 @@ class UserController extends Controller
 
         $user->update($payload);
         $user->syncRoles([$data['role']]);
+        if (array_key_exists('permissions', $data)) {
+            $user->syncPermissions($data['permissions'] ?? []);
+        }
 
-        return ApiResponse::success($user->load(['branch', 'merchant', 'roles:id,name,label']), 'User updated.');
+        return ApiResponse::success($user->load(['branch', 'merchant', 'roles:id,name,label', 'permissions:id,name,group']), 'User updated.');
     }
 
     public function destroy(User $user)

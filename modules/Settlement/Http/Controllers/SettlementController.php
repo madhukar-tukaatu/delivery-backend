@@ -850,4 +850,55 @@ class SettlementController extends Controller
                 : null,
         ];
     }
+
+    public function update(Request $request, MerchantSettlement $settlement)
+    {
+        $data = $request->validate([
+            'notes' => ['nullable', 'string', 'max:1000'],
+            'payment_reference' => ['nullable', 'string', 'max:150'],
+        ]);
+
+        $settlement->update(array_filter($data, fn ($v) => $v !== null));
+
+        return ApiResponse::success($settlement->fresh(['merchant', 'items']), 'Settlement updated.');
+    }
+
+    public function deleteImpact(Request $request, MerchantSettlement $settlement)
+    {
+        $itemsCount = $settlement->items()->count();
+        $blocking = [];
+        $warnings = [];
+
+        if (in_array((string) $settlement->status, ['paid', 'settled', 'completed'], true)) {
+            $blocking[] = "Settlement " . ($settlement->settlement_number ?? "#{$settlement->id}") . " is already {$settlement->status}.";
+        }
+        if ($itemsCount > 0) {
+            $warnings[] = "{$itemsCount} shipment settlement item(s) will be released back to pending cash.";
+        }
+
+        return ApiResponse::success([
+            'can_delete' => empty($blocking),
+            'requires_force' => ! empty($blocking),
+            'blocking_reasons' => $blocking,
+            'warnings' => $warnings,
+            'impact' => ['items_count' => $itemsCount],
+        ]);
+    }
+
+    public function destroy(Request $request, MerchantSettlement $settlement)
+    {
+        $user = $request->user();
+        $force = $request->boolean('force', false);
+
+        if (in_array((string) $settlement->status, ['paid', 'settled', 'completed'], true) && ! ($force && $user->isSuperAdmin())) {
+            return ApiResponse::error("Cannot delete {$settlement->status} settlement without Super Admin force delete.", 422);
+        }
+
+        \Illuminate\Support\Facades\DB::transaction(function () use ($settlement): void {
+            $settlement->items()->delete();
+            $settlement->delete();
+        });
+
+        return ApiResponse::success(null, 'Merchant settlement deleted.');
+    }
 }

@@ -6,6 +6,7 @@ namespace Modules\Shipment\Models;
 
 use App\Support\CourierStatus;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -20,6 +21,8 @@ use Modules\Tracking\Models\TrackingEvent;
 
 class Shipment extends Model
 {
+    use SoftDeletes;
+
     protected $guarded = [];
 
     /**

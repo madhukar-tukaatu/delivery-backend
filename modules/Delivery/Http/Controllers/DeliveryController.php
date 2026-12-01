@@ -623,4 +623,92 @@ class DeliveryController extends Controller
             'Shipment cancelled.'
         );
     }
+
+    public function show(Request $request, $delivery)
+    {
+        $assignment = $this->resolveDelivery($delivery);
+        $this->assertHandles($request, $assignment);
+
+        $assignment->load([
+            'shipment.merchant:id,name,code,phone,external_store_id,marketplace_id',
+            'shipment.originBranch:id,name,code',
+            'shipment.destinationBranch:id,name,code',
+            'rider:id,name,phone,email',
+            'attempts',
+        ]);
+
+        return ApiResponse::success($assignment);
+    }
+
+    public function update(Request $request, $delivery)
+    {
+        $assignment = $this->resolveDelivery($delivery);
+        $this->assertHandles($request, $assignment);
+
+        $data = $request->validate([
+            'notes' => ['nullable', 'string', 'max:1000'],
+            'status' => ['nullable', 'string', 'in:pending,assigned,out_for_delivery,delivered,failed,cancelled'],
+        ]);
+
+        $assignment->update(array_filter($data, fn ($v) => $v !== null));
+
+        return ApiResponse::success($assignment->fresh(['shipment', 'rider']), 'Delivery assignment updated.');
+    }
+
+    public function deleteImpact(Request $request, $delivery)
+    {
+        $assignment = $this->resolveDelivery($delivery);
+        $this->assertHandles($request, $assignment);
+
+        $attemptsCount = $assignment->attempts()->count();
+        $runItemsCount = \Modules\Delivery\Models\DeliveryRunItem::query()
+            ->where('delivery_assignment_id', $assignment->id)
+            ->count();
+
+        $blocking = [];
+        $warnings = [];
+
+        if (in_array((string) $assignment->status, ['out_for_delivery', 'delivered'], true)) {
+            $blocking[] = "Delivery assignment #{$assignment->id} is {$assignment->status}.";
+        }
+        if ($attemptsCount > 0) {
+            $warnings[] = "{$attemptsCount} delivery attempt log(s) will be removed.";
+        }
+        if ($runItemsCount > 0) {
+            $warnings[] = "{$runItemsCount} delivery run item reference(s) will be unlinked.";
+        }
+
+        return ApiResponse::success([
+            'can_delete' => empty($blocking),
+            'requires_force' => ! empty($blocking),
+            'blocking_reasons' => $blocking,
+            'warnings' => $warnings,
+            'impact' => [
+                'attempts_count' => $attemptsCount,
+                'run_items_count' => $runItemsCount,
+            ],
+        ]);
+    }
+
+    public function destroy(Request $request, $delivery)
+    {
+        $assignment = $this->resolveDelivery($delivery);
+        $this->assertHandles($request, $assignment);
+
+        $user = $request->user();
+        $force = $request->boolean('force', false);
+        if (in_array((string) $assignment->status, ['out_for_delivery', 'delivered'], true) && ! ($force && $user->isSuperAdmin())) {
+            return ApiResponse::error("Cannot delete {$assignment->status} delivery without Super Admin force delete.", 422);
+        }
+
+        \Illuminate\Support\Facades\DB::transaction(function () use ($assignment): void {
+            \Modules\Delivery\Models\DeliveryRunItem::query()
+                ->where('delivery_assignment_id', $assignment->id)
+                ->update(['delivery_assignment_id' => null]);
+            $assignment->attempts()->delete();
+            $assignment->delete();
+        });
+
+        return ApiResponse::success(null, 'Delivery assignment deleted.');
+    }
 }

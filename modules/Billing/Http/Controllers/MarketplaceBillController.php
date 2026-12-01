@@ -412,4 +412,64 @@ class MarketplaceBillController extends Controller
 
         return (int) $requested;
     }
+
+    public function update(Request $request, MarketplaceBill $bill)
+    {
+        $this->authorizeBill($request, $bill);
+
+        $data = $request->validate([
+            'notes' => ['nullable', 'string', 'max:1000'],
+        ]);
+
+        $bill->update(array_filter($data, fn ($v) => $v !== null));
+
+        return ApiResponse::success($bill->fresh(['branch', 'marketplace', 'invoices']), 'Marketplace bill updated.');
+    }
+
+    public function deleteImpact(Request $request, MarketplaceBill $bill)
+    {
+        $this->authorizeBill($request, $bill);
+
+        $invoicesCount = $bill->invoices()->count();
+        $blocking = [];
+        $warnings = [];
+
+        if (in_array((string) $bill->status, ['paid', 'partially_paid'], true) || (float) ($bill->paid_amount ?? 0) > 0) {
+            $blocking[] = "Marketplace Bill {$bill->bill_number} has recorded payments ({$bill->status}).";
+        }
+        if ($invoicesCount > 0) {
+            $warnings[] = "{$invoicesCount} linked invoice(s) will be released back to unbilled state.";
+        }
+
+        return ApiResponse::success([
+            'can_delete' => empty($blocking),
+            'requires_force' => ! empty($blocking),
+            'blocking_reasons' => $blocking,
+            'warnings' => $warnings,
+            'impact' => [
+                'invoices_count' => $invoicesCount,
+                'paid_amount' => (float) ($bill->paid_amount ?? 0),
+            ],
+        ]);
+    }
+
+    public function destroy(Request $request, MarketplaceBill $bill)
+    {
+        $this->authorizeBill($request, $bill);
+
+        $user = $request->user();
+        $force = $request->boolean('force', false);
+        $hasPaid = in_array((string) $bill->status, ['paid', 'partially_paid'], true) || (float) ($bill->paid_amount ?? 0) > 0;
+
+        if ($hasPaid && ! ($force && $user->isSuperAdmin())) {
+            return ApiResponse::error("Cannot delete {$bill->status} marketplace bill without Super Admin force delete.", 422);
+        }
+
+        \Illuminate\Support\Facades\DB::transaction(function () use ($bill): void {
+            Invoice::query()->where('marketplace_bill_id', $bill->id)->update(['marketplace_bill_id' => null]);
+            $bill->delete();
+        });
+
+        return ApiResponse::success(null, "Marketplace bill {$bill->bill_number} deleted.");
+    }
 }

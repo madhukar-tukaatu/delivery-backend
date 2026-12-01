@@ -211,6 +211,22 @@ Route::prefix('v1/admin')
                 ]
             )->name('shipments.update');
 
+            Route::get(
+                'shipments/{shipment}/delete-impact',
+                [
+                    ShipmentController::class,
+                    'deleteImpact',
+                ]
+            )->name('shipments.delete_impact.delete');
+
+            Route::delete(
+                'shipments/{shipment}',
+                [
+                    ShipmentController::class,
+                    'destroy',
+                ]
+            )->name('shipments.destroy');
+
             Route::post(
                 'shipments/{shipment}/status',
                 [

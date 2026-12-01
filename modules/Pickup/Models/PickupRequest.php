@@ -7,6 +7,7 @@ namespace Modules\Pickup\Models;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Modules\Branch\Models\Branch;
@@ -17,6 +18,8 @@ use Modules\Shipment\Models\Shipment;
 
 final class PickupRequest extends Model
 {
+    use SoftDeletes;
+
     protected $table = 'pickup_requests';
 
     protected $fillable = [

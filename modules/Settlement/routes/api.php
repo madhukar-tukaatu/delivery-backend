@@ -25,6 +25,18 @@ Route::prefix('v1/admin')
             Route::post('settlements', [SettlementController::class, 'store'])
                 ->name('settlements.store');
 
+            Route::put('settlements/{settlement}', [SettlementController::class, 'update'])
+                ->whereNumber('settlement')
+                ->name('settlements.update');
+
+            Route::get('settlements/{settlement}/delete-impact', [SettlementController::class, 'deleteImpact'])
+                ->whereNumber('settlement')
+                ->name('settlements.delete_impact.delete');
+
+            Route::delete('settlements/{settlement}', [SettlementController::class, 'destroy'])
+                ->whereNumber('settlement')
+                ->name('settlements.destroy');
+
             Route::post('settlements/{settlement}/mark-paid', [SettlementController::class, 'markPaid'])
                 ->name('settlements.mark-paid');
 

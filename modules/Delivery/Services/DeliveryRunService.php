@@ -1774,6 +1774,19 @@ final class DeliveryRunService
         } catch (\Throwable $e) {
             Log::info('delivery_run.reattempt_webhook_skipped', ['shipment_id' => $shipment->id, 'error' => $e->getMessage()]);
         }
+
+        try {
+            app(\Modules\Shipment\Services\ShipmentCallbackService::class)->deliveryReattemptScheduled($shipment->fresh(), [
+                'attempt_no' => $nextAttemptNo,
+                'failed_attempts' => $failedAttempts,
+                'retries_left' => $retriesLeft,
+                'max_attempts' => (int) ($shipment->max_delivery_attempts ?? 3),
+                'run_number' => $run?->run_number,
+                'reason' => $customReason ?: ($item?->reason ?? null),
+            ]);
+        } catch (\Throwable $e) {
+            Log::info('delivery_run.reattempt_callback_skipped', ['shipment_id' => $shipment->id, 'error' => $e->getMessage()]);
+        }
     }
 
     public function initiateReturn(Shipment $shipment, ?DeliveryRun $run, ?DeliveryRunItem $item, User $actor, ?string $customReason = null): void
@@ -1808,6 +1821,15 @@ final class DeliveryRunService
             ]);
         } catch (\Throwable $e) {
             Log::info('delivery_run.return_webhook_skipped', ['shipment_id' => $shipment->id, 'error' => $e->getMessage()]);
+        }
+
+        try {
+            app(\Modules\Shipment\Services\ShipmentCallbackService::class)->returnInitiated($shipment->fresh(), [
+                'reason' => $returnReason,
+                'run_number' => $run?->run_number,
+            ]);
+        } catch (\Throwable $e) {
+            Log::info('delivery_run.return_callback_skipped', ['shipment_id' => $shipment->id, 'error' => $e->getMessage()]);
         }
     }
 
@@ -1846,6 +1868,17 @@ final class DeliveryRunService
             ]);
         } catch (\Throwable $e) {
             Log::info('delivery_run.cancel_webhook_skipped', ['shipment_id' => $shipment->id, 'error' => $e->getMessage()]);
+        }
+
+        try {
+            app(\Modules\Shipment\Services\ShipmentCallbackService::class)->cancelled($shipment->fresh(), [
+                'reason' => $cancelReason,
+                'cancelled_by' => $actor->name,
+                'source' => 'delivery_run_reconciliation',
+                'run_number' => $run?->run_number,
+            ]);
+        } catch (\Throwable $e) {
+            Log::info('delivery_run.cancel_callback_skipped', ['shipment_id' => $shipment->id, 'error' => $e->getMessage()]);
         }
     }
 

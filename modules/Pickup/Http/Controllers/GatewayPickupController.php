@@ -110,4 +110,38 @@ final class GatewayPickupController extends Controller
             'Pickup request retrieved successfully.'
         );
     }
+
+    /**
+     * Cancel a pickup request before collection.
+     */
+    public function cancel(
+        Request $request,
+        string $requestNumber,
+        \Modules\Pickup\Services\PickupRequestService $pickupRequestService
+    ): JsonResponse {
+        $merchantId = (int) $request->attributes->get('merchant_id');
+
+        abort_unless($merchantId > 0, 401, 'Invalid merchant authentication.');
+
+        $validated = $request->validate([
+            'reason' => ['nullable', 'string', 'max:500'],
+            'cancel_shipments' => ['nullable', 'boolean'],
+        ]);
+
+        $pickup = $this->pickupService->findForMerchant(
+            merchantId: $merchantId,
+            requestNumber: $requestNumber,
+        );
+
+        $updated = $pickupRequestService->cancelByStore(
+            pickup: $pickup,
+            reason: trim((string) ($validated['reason'] ?? '')) ?: 'Cancelled by store.',
+            cancelShipments: (bool) ($validated['cancel_shipments'] ?? false),
+        );
+
+        return ApiResponse::success(
+            new GatewayPickupResource($updated),
+            'Pickup request cancelled successfully.'
+        );
+    }
 }

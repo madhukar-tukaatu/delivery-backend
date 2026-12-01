@@ -19,17 +19,59 @@ class CleanupShipmentOrphansCommand extends Command
     {
         $dryRun = (bool) $this->option('dry-run');
         $tablesByShipment = [
+            // Pickups
             'pickup_request_shipments',
+            'pickup_attempts',
+            // Transfers & Dispatches
+            'dispatch_manifest_items',
+            'transfer_batch_items',
+            'shipment_transfer_batch_items',
+            'transfer_shipment_trackers',
+            // Deliveries & Runs
             'delivery_assignments',
+            'delivery_attempts',
             'delivery_run_items',
+            // Routing, Items & Tracking
+            'shipment_items',
+            'tracking_events',
+            'shipment_tracking_events',
+            'shipment_lifecycle_events',
+            'shipment_route_steps',
+            'delivery_route_segments',
+            // Charges, POD & Settlements
+            'shipment_price_breakdowns',
+            'shipment_charge_breakdowns',
+            'invoice_items',
             'pod_records',
+            'pod_collections',
+            'pod_payment_sessions',
             'merchant_settlement_items',
             'inter_branch_statement_lines',
             'shipment_branch_shares',
             'branch_commission_bills',
-            'shipment_tracking_events',
-            'shipment_items',
+            // Logs & Notifications
+            'webhook_delivery_logs',
+            'notification_logs',
+            'sms_logs',
+            'email_logs',
         ];
+
+        $shipmentHasSoftDeletes = Schema::hasColumn('shipments', 'deleted_at');
+        $pickupHasSoftDeletes = Schema::hasTable('pickup_requests') && Schema::hasColumn('pickup_requests', 'deleted_at');
+
+        $missingShipment = static function ($q) use ($shipmentHasSoftDeletes): void {
+            $q->whereNull('s.id');
+            if ($shipmentHasSoftDeletes) {
+                $q->orWhereNotNull('s.deleted_at');
+            }
+        };
+
+        $missingPickup = static function ($q) use ($pickupHasSoftDeletes): void {
+            $q->whereNull('p.id');
+            if ($pickupHasSoftDeletes) {
+                $q->orWhereNotNull('p.deleted_at');
+            }
+        };
 
         $rows = [];
         foreach ($tablesByShipment as $table) {
@@ -39,7 +81,7 @@ class CleanupShipmentOrphansCommand extends Command
             $count = DB::table($table . ' as t')
                 ->leftJoin('shipments as s', 's.id', '=', 't.shipment_id')
                 ->whereNotNull('t.shipment_id')
-                ->whereNull('s.id')
+                ->where($missingShipment)
                 ->count();
             $rows[] = [$table, $count];
         }
@@ -47,7 +89,7 @@ class CleanupShipmentOrphansCommand extends Command
         if (Schema::hasTable('pickup_run_items') && Schema::hasTable('pickup_requests')) {
             $count = DB::table('pickup_run_items as t')
                 ->leftJoin('pickup_requests as p', 'p.id', '=', 't.pickup_request_id')
-                ->whereNull('p.id')
+                ->where($missingPickup)
                 ->count();
             $rows[] = ['pickup_run_items (missing pickup)', $count];
         }
@@ -56,7 +98,7 @@ class CleanupShipmentOrphansCommand extends Command
             $unpaidCount = DB::table('invoices as t')
                 ->leftJoin('shipments as s', 's.id', '=', 't.shipment_id')
                 ->whereNotNull('t.shipment_id')
-                ->whereNull('s.id')
+                ->where($missingShipment)
                 ->where('t.status', '!=', 'paid')
                 ->whereRaw('COALESCE(t.paid_amount, 0) = 0')
                 ->count();
@@ -70,7 +112,7 @@ class CleanupShipmentOrphansCommand extends Command
             return self::SUCCESS;
         }
 
-        DB::transaction(function () use ($tablesByShipment): void {
+        DB::transaction(function () use ($tablesByShipment, $missingShipment, $missingPickup): void {
             foreach ($tablesByShipment as $table) {
                 if (! Schema::hasTable($table) || ! Schema::hasColumn($table, 'shipment_id')) {
                     continue;
@@ -78,21 +120,21 @@ class CleanupShipmentOrphansCommand extends Command
                 DB::table($table . ' as t')
                     ->leftJoin('shipments as s', 's.id', '=', 't.shipment_id')
                     ->whereNotNull('t.shipment_id')
-                    ->whereNull('s.id')
+                    ->where($missingShipment)
                     ->delete();
             }
 
             if (Schema::hasTable('pickup_request_shipments') && Schema::hasTable('pickup_requests')) {
                 DB::table('pickup_request_shipments as t')
                     ->leftJoin('pickup_requests as p', 'p.id', '=', 't.pickup_request_id')
-                    ->whereNull('p.id')
+                    ->where($missingPickup)
                     ->delete();
             }
 
             if (Schema::hasTable('pickup_run_items') && Schema::hasTable('pickup_requests')) {
                 DB::table('pickup_run_items as t')
                     ->leftJoin('pickup_requests as p', 'p.id', '=', 't.pickup_request_id')
-                    ->whereNull('p.id')
+                    ->where($missingPickup)
                     ->delete();
             }
 
@@ -100,7 +142,7 @@ class CleanupShipmentOrphansCommand extends Command
                 DB::table('invoices as t')
                     ->leftJoin('shipments as s', 's.id', '=', 't.shipment_id')
                     ->whereNotNull('t.shipment_id')
-                    ->whereNull('s.id')
+                    ->where($missingShipment)
                     ->where('t.status', '!=', 'paid')
                     ->whereRaw('COALESCE(t.paid_amount, 0) = 0')
                     ->delete();
@@ -108,7 +150,7 @@ class CleanupShipmentOrphansCommand extends Command
                 DB::table('invoices as t')
                     ->leftJoin('shipments as s', 's.id', '=', 't.shipment_id')
                     ->whereNotNull('t.shipment_id')
-                    ->whereNull('s.id')
+                    ->where($missingShipment)
                     ->update(['t.shipment_id' => null]);
             }
 
@@ -130,8 +172,25 @@ class CleanupShipmentOrphansCommand extends Command
                       delivered_count = (SELECT COUNT(*) FROM delivery_run_items dri WHERE dri.delivery_run_id = dr.id AND dri.status != 'removed' AND dri.outcome = 'delivered'),
                       failed_count = (SELECT COUNT(*) FROM delivery_run_items dri WHERE dri.delivery_run_id = dr.id AND dri.status != 'removed' AND dri.outcome = 'failed'),
                       returned_count = (SELECT COUNT(*) FROM delivery_run_items dri WHERE dri.delivery_run_id = dr.id AND dri.status != 'removed' AND dri.outcome = 'returned'),
+                      reattempt_count = (SELECT COUNT(*) FROM delivery_run_items dri WHERE dri.delivery_run_id = dr.id AND dri.status != 'removed' AND dri.outcome = 'reattempt'),
                       cod_expected = COALESCE((SELECT ROUND(SUM(dri.cod_expected), 2) FROM delivery_run_items dri WHERE dri.delivery_run_id = dr.id AND dri.status != 'removed'), 0),
                       cod_collected = COALESCE((SELECT ROUND(SUM(dri.cod_collected), 2) FROM delivery_run_items dri WHERE dri.delivery_run_id = dr.id AND dri.status != 'removed'), 0)
+                ");
+
+                DB::statement("
+                    UPDATE delivery_runs dr
+                    SET status = 'cancelled', cancelled_at = COALESCE(cancelled_at, NOW())
+                    WHERE status NOT IN ('closed', 'cancelled')
+                      AND (SELECT COUNT(*) FROM delivery_run_items dri WHERE dri.delivery_run_id = dr.id AND dri.status != 'removed') = 0
+                ");
+            }
+
+            if (Schema::hasTable('pickup_runs') && Schema::hasTable('pickup_run_items')) {
+                DB::statement("
+                    UPDATE pickup_runs pr
+                    SET status = 'cancelled'
+                    WHERE status NOT IN ('closed', 'cancelled')
+                      AND (SELECT COUNT(*) FROM pickup_run_items pri WHERE pri.pickup_run_id = pr.id AND pri.status != 'removed') = 0
                 ");
             }
 
@@ -148,6 +207,13 @@ class CleanupShipmentOrphansCommand extends Command
                     SET
                       total_amount = COALESCE((SELECT ROUND(SUM(msi.net_amount), 2) FROM merchant_settlement_items msi WHERE msi.merchant_settlement_id = ms.id), 0),
                       net_payable = COALESCE((SELECT ROUND(SUM(msi.net_amount), 2) FROM merchant_settlement_items msi WHERE msi.merchant_settlement_id = ms.id), 0)
+                ');
+            }
+
+            if (Schema::hasTable('inter_branch_statements') && Schema::hasTable('inter_branch_statement_lines')) {
+                DB::statement('
+                    UPDATE inter_branch_statements ibs
+                    SET total_amount = COALESCE((SELECT ROUND(SUM(l.amount), 2) FROM inter_branch_statement_lines l WHERE l.inter_branch_statement_id = ibs.id), 0)
                 ');
             }
         });

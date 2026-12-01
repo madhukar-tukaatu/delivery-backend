@@ -195,23 +195,27 @@ class CleanupShipmentOrphansCommand extends Command
                 ");
             }
 
-            if (Schema::hasTable('marketplace_bills') && Schema::hasTable('invoices')) {
-                DB::statement('
+            if (Schema::hasTable('marketplace_bills') && Schema::hasTable('invoices') && Schema::hasColumn('marketplace_bills', 'total_amount')) {
+                $deletedFilter = Schema::hasColumn('invoices', 'deleted_at') ? 'AND i.deleted_at IS NULL' : '';
+                DB::statement("
                     UPDATE marketplace_bills mb
-                    SET total_amount = COALESCE((SELECT ROUND(SUM(i.total_amount), 2) FROM invoices i WHERE i.marketplace_bill_id = mb.id AND i.deleted_at IS NULL), 0)
-                ');
+                    SET total_amount = COALESCE((SELECT ROUND(SUM(i.total_amount), 2) FROM invoices i WHERE i.marketplace_bill_id = mb.id {$deletedFilter}), 0)
+                ");
             }
 
-            if (Schema::hasTable('merchant_settlements') && Schema::hasTable('merchant_settlement_items')) {
-                DB::statement('
-                    UPDATE merchant_settlements ms
-                    SET
-                      total_amount = COALESCE((SELECT ROUND(SUM(msi.net_amount), 2) FROM merchant_settlement_items msi WHERE msi.merchant_settlement_id = ms.id), 0),
-                      net_payable = COALESCE((SELECT ROUND(SUM(msi.net_amount), 2) FROM merchant_settlement_items msi WHERE msi.merchant_settlement_id = ms.id), 0)
-                ');
+            if (Schema::hasTable('merchant_settlements') && Schema::hasTable('merchant_settlement_items') && Schema::hasColumn('merchant_settlement_items', 'net_amount')) {
+                $sets = [];
+                foreach (['total_amount', 'net_payable'] as $col) {
+                    if (Schema::hasColumn('merchant_settlements', $col)) {
+                        $sets[] = "{$col} = COALESCE((SELECT ROUND(SUM(msi.net_amount), 2) FROM merchant_settlement_items msi WHERE msi.merchant_settlement_id = ms.id), 0)";
+                    }
+                }
+                if ($sets !== []) {
+                    DB::statement('UPDATE merchant_settlements ms SET ' . implode(', ', $sets));
+                }
             }
 
-            if (Schema::hasTable('inter_branch_statements') && Schema::hasTable('inter_branch_statement_lines')) {
+            if (Schema::hasTable('inter_branch_statements') && Schema::hasTable('inter_branch_statement_lines') && Schema::hasColumn('inter_branch_statements', 'total_amount')) {
                 DB::statement('
                     UPDATE inter_branch_statements ibs
                     SET total_amount = COALESCE((SELECT ROUND(SUM(l.amount), 2) FROM inter_branch_statement_lines l WHERE l.inter_branch_statement_id = ibs.id), 0)

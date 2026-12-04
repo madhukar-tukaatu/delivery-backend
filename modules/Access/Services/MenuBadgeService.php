@@ -65,8 +65,10 @@ class MenuBadgeService
 
         if ($this->allowed($user, 'deliveries.view')) {
             $out['/admin/deliveries'] = $this->safe('deliveries', fn () => $this->deliveryBadges($branchId));
-            $out['/admin/returns'] = $this->safe('returns', fn () => $this->returnBadges($branchId));
-            $out['/admin/cancellations'] = $this->safe('cancellations', fn () => $this->cancellationBadges($branchId));
+            $out['/admin/returns'] = $this->safe('returns', fn () => array_merge(
+                $this->returnBadges($branchId),
+                $this->cancellationBadges($branchId),
+            ));
         }
         if ($this->allowed($user, 'transfers.view')) {
             $out['/admin/transfers'] = $this->safe('transfers', fn () => $this->transferBadges($user, $branchId));

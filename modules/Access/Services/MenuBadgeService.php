@@ -150,12 +150,14 @@ class MenuBadgeService
             ->when($branchId > 0, fn ($q) => $q->where('pickup_branch_id', $branchId));
 
         $requested = (clone $base)->whereIn('status', ['requested', 'pending'])->count();
-        $onWay = (clone $base)->whereIn('status', ['collected', 'on_way_to_branch'])->count();
+        $collected = (clone $base)->where('status', 'collected')->count();
+        $onWay = (clone $base)->where('status', 'on_way_to_branch')->count();
         $failed = (clone $base)->where('status', 'failed')->count();
 
         return [
             ['key' => 'requested', 'count' => $requested, 'label' => 'Requested Pickups', 'color' => '#1677ff'],
-            ['key' => 'on_way', 'count' => $onWay, 'label' => 'Collected / On Way to Branch', 'color' => '#fa8c16'],
+            ['key' => 'collected', 'count' => $collected, 'label' => 'Collected Pickups', 'color' => '#52c41a'],
+            ['key' => 'on_way', 'count' => $onWay, 'label' => 'On Way to Branch', 'color' => '#fa8c16'],
             ['key' => 'failed', 'count' => $failed, 'label' => 'Failed Pickups', 'color' => '#cf1322'],
         ];
     }

@@ -345,6 +345,7 @@ final class GatewayPickupService
                         $pickup->status,
                         [
                             PickupStatus::ASSIGNED,
+                            PickupStatus::ACCEPTED,
                             PickupStatus::STARTED,
                             PickupStatus::ARRIVED,
                         ],

@@ -962,6 +962,114 @@ final class GatewayPickupService
 
     /*
     |--------------------------------------------------------------------------
+    | CONFIRM PICKUP BY STORE
+    |--------------------------------------------------------------------------
+    */
+
+    public function confirmByStore(
+        int $merchantId,
+        string $requestNumber,
+        array $data = []
+    ): PickupRequest {
+        $pickup = $this->findForMerchant($merchantId, $requestNumber);
+        $requestedStatus = isset($data['status']) ? (string) $data['status'] : null;
+        $targetStatus = in_array($requestedStatus, ['confirmed', 'partial', 'disputed'], true)
+            ? $requestedStatus
+            : 'confirmed';
+
+        $attachedShipments = $pickup->shipments;
+        $attachedTrackings = $attachedShipments
+            ->pluck('tracking_number')
+            ->filter()
+            ->values()
+            ->all();
+
+        $submittedShipments = isset($data['confirmed_shipments']) && is_array($data['confirmed_shipments'])
+            ? array_values(array_unique(array_filter(array_map(
+                static fn ($t) => trim((string) $t),
+                $data['confirmed_shipments']
+            ))))
+            : $attachedTrackings;
+
+        $unknown = array_values(array_diff($submittedShipments, $attachedTrackings));
+        if (! empty($unknown)) {
+            throw ValidationException::withMessages([
+                'confirmed_shipments' => [
+                    'Unknown shipment tracking number(s) for this pickup: ' . implode(', ', $unknown),
+                ],
+            ]);
+        }
+
+        // Identify any attached shipments not included in confirmed_shipments
+        // (e.g. missing parcels or parcels that failed/were rejected at branch).
+        $missingShipments = $attachedShipments
+            ->filter(static fn ($s) => ! in_array($s->tracking_number, $submittedShipments, true))
+            ->values();
+
+        $unresolvedMissing = $missingShipments->filter(static function ($s): bool {
+            $colStatus = (string) ($s->pivot?->collection_status ?? '');
+            $pivotStatus = (string) ($s->pivot?->status ?? '');
+            return ! in_array($colStatus, ['rejected', 'cancelled'], true)
+                && ! in_array($pivotStatus, ['rejected', 'failed', 'cancelled'], true)
+                && ! in_array((string) $s->status, [
+                    CourierStatus::PICKUP_FAILED,
+                    CourierStatus::CANCELLED,
+                ], true);
+        });
+
+        // If the store did not explicitly mark it disputed, but active/collected
+        // shipments are missing from confirmed_shipments, mark as 'partial'.
+        if ($targetStatus === 'confirmed' && $unresolvedMissing->isNotEmpty()) {
+            $targetStatus = 'partial';
+        }
+
+        // Idempotency: if already recorded with the same status & no new list, return as-is.
+        if (
+            $pickup->store_confirmation_status === $targetStatus
+            && empty($data['confirmed_shipments'])
+            && $pickup->store_confirmed_at !== null
+        ) {
+            return $pickup;
+        }
+
+        $schema = DB::getSchemaBuilder();
+        if ($schema->hasColumn('pickup_requests', 'store_confirmed')) {
+            $pickup->store_confirmed = $targetStatus === 'confirmed';
+        }
+        if ($schema->hasColumn('pickup_requests', 'store_confirmation_status')) {
+            $pickup->store_confirmation_status = $targetStatus;
+        }
+        if ($schema->hasColumn('pickup_requests', 'store_confirmed_at')) {
+            $pickup->store_confirmed_at = now();
+        }
+        if ($schema->hasColumn('pickup_requests', 'store_confirmed_by_name') && isset($data['confirmed_by'])) {
+            $pickup->store_confirmed_by_name = trim((string) $data['confirmed_by']) ?: null;
+        }
+        if ($schema->hasColumn('pickup_requests', 'store_confirmed_shipments')) {
+            $pickup->store_confirmed_shipments = $submittedShipments;
+        }
+        if ($schema->hasColumn('pickup_requests', 'store_confirmation_note') && array_key_exists('note', $data)) {
+            $pickup->store_confirmation_note = trim((string) ($data['note'] ?? '')) ?: null;
+        }
+
+        $pickup->save();
+
+        $fresh = $pickup->fresh([
+            'merchant',
+            'pickupLocation',
+            'pickupBranch',
+            'pickupSubBranch',
+            'assignedRider',
+            'shipments',
+        ]);
+
+        app(PickupCallbackService::class)->storeConfirmed($fresh);
+
+        return $fresh;
+    }
+
+    /*
+    |--------------------------------------------------------------------------
     | TRACKING EVENT
     |--------------------------------------------------------------------------
     */

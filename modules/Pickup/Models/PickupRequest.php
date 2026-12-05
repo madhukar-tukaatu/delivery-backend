@@ -57,6 +57,13 @@ final class PickupRequest extends Model
 
         'status',
 
+        'store_confirmed',
+        'store_confirmation_status',
+        'store_confirmed_at',
+        'store_confirmed_by_name',
+        'store_confirmed_shipments',
+        'store_confirmation_note',
+
         'remarks',
 
         'requested_at',
@@ -104,6 +111,10 @@ final class PickupRequest extends Model
         'failed_at' => 'datetime',
 
         'cancelled_at' => 'datetime',
+
+        'store_confirmed' => 'boolean',
+        'store_confirmed_at' => 'datetime',
+        'store_confirmed_shipments' => 'array',
 
         'parcel_quantity' => 'integer',
     ];

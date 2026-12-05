@@ -115,6 +115,49 @@ final class GatewayPickupResource extends JsonResource
             'status' =>
                 $this->status,
 
+            'is_partial' =>
+                $this->when(
+                    $this->relationLoaded('shipments'),
+                    fn () => $this->status === 'completed'
+                        && $this->shipments->contains(static fn ($s) => in_array(
+                            (string) ($s->pivot?->status ?? $s->pivot?->collection_status ?? $s->status),
+                            ['rejected', 'pickup_failed', 'failed', 'cancelled'],
+                            true
+                        ))
+                ),
+
+            'store_confirmed' =>
+                (bool) ($this->store_confirmed ?? false),
+
+            'store_confirmation_status' =>
+                $this->store_confirmation_status,
+
+            'store_confirmed_at' =>
+                $this->store_confirmed_at,
+
+            'store_confirmed_by_name' =>
+                $this->store_confirmed_by_name,
+
+            'store_confirmed_shipments' =>
+                $this->store_confirmed_shipments,
+
+            'missing_shipments' =>
+                $this->when(
+                    $this->relationLoaded('shipments') && is_array($this->store_confirmed_shipments),
+                    fn () => $this->shipments
+                        ->filter(fn ($s) => ! in_array($s->tracking_number, $this->store_confirmed_shipments, true))
+                        ->map(static fn ($s) => [
+                            'id' => $s->id,
+                            'tracking_number' => $s->tracking_number,
+                            'status' => $s->status,
+                            'collection_status' => $s->pivot?->collection_status,
+                        ])
+                        ->values()
+                ),
+
+            'store_confirmation_note' =>
+                $this->store_confirmation_note,
+
             'remarks' =>
                 $this->remarks,
 

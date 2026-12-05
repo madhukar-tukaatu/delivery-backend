@@ -148,6 +148,9 @@ final class PickupCallbackService
                 'request_number' => $pickup->request_number,
                 'store_reference' => $pickup->store_reference,
                 'status' => $pickup->status,
+                'store_confirmed' => (bool) ($pickup->store_confirmed ?? false),
+                'store_confirmation_status' => $pickup->store_confirmation_status,
+                'store_confirmed_at' => $pickup->store_confirmed_at?->toIso8601String(),
                 'pickup_location_id' => $pickup->pickup_location_id !== null
                     ? (int) $pickup->pickup_location_id
                     : null,
@@ -198,6 +201,9 @@ final class PickupCallbackService
                 'request_number' => $pickup->request_number,
                 'store_reference' => $pickup->store_reference,
                 'status' => $pickup->status,
+                'store_confirmed' => (bool) ($pickup->store_confirmed ?? false),
+                'store_confirmation_status' => $pickup->store_confirmation_status,
+                'store_confirmed_at' => $pickup->store_confirmed_at?->toIso8601String(),
                 'pickup_location_id' => $pickup->pickup_location_id !== null
                     ? (int) $pickup->pickup_location_id
                     : null,
@@ -294,6 +300,54 @@ final class PickupCallbackService
 
     /*
     |--------------------------------------------------------------------------
+    | pickup.store_confirmed
+    |
+    | Fired when the store confirms (or flags a discrepancy on) the shipments
+    | picked up for this pickup request, keeping both systems in sync.
+    |--------------------------------------------------------------------------
+    */
+    public function storeConfirmed(PickupRequest $pickup): void
+    {
+        $pickup->loadMissing('shipments');
+
+        $confirmedTrackings = is_array($pickup->store_confirmed_shipments)
+            ? $pickup->store_confirmed_shipments
+            : [];
+
+        $missingShipments = $pickup->shipments
+            ->filter(static fn ($s) => ! in_array($s->tracking_number, $confirmedTrackings, true))
+            ->map(static fn ($s) => [
+                'id' => (int) $s->id,
+                'tracking_number' => $s->tracking_number,
+                'status' => $s->status,
+                'collection_status' => $s->pivot?->collection_status,
+            ])
+            ->values()
+            ->all();
+
+        $this->dispatchPickupEvent(
+            pickup: $pickup,
+            event: 'pickup.store_confirmed',
+            extra: [
+                'store_confirmed' => (bool) ($pickup->store_confirmed ?? false),
+                'store_confirmation_status' => $pickup->store_confirmation_status,
+                'store_confirmed_at' => $pickup->store_confirmed_at?->toIso8601String(),
+                'store_confirmed_by_name' => $pickup->store_confirmed_by_name,
+                'store_confirmed_shipments' => $confirmedTrackings,
+                'missing_shipments' => $missingShipments,
+                'store_confirmation_note' => $pickup->store_confirmation_note,
+                'shipments' => $pickup->shipments->map(static fn ($s) => [
+                    'id' => (int) $s->id,
+                    'tracking_number' => $s->tracking_number,
+                    'status' => $s->status,
+                    'collection_status' => $s->pivot?->collection_status,
+                ])->values()->all(),
+            ],
+        );
+    }
+
+    /*
+    |--------------------------------------------------------------------------
     | shipment.received_at_origin
     |--------------------------------------------------------------------------
     */
@@ -365,6 +419,7 @@ final class PickupCallbackService
         'pickup.rider_arrived',
         'pickup.collected',
         'pickup.on_way_to_branch',
+        'pickup.store_confirmed',
         'pickup.completed',
         'shipment.collected',
         'shipment.received_at_origin',
@@ -394,6 +449,10 @@ final class PickupCallbackService
 
             case 'pickup.on_way_to_branch':
                 $this->pickupOnWayToBranch($pickup);
+                break;
+
+            case 'pickup.store_confirmed':
+                $this->storeConfirmed($pickup);
                 break;
 
             case 'pickup.completed':
@@ -460,6 +519,9 @@ final class PickupCallbackService
                 'request_number' => $pickup->request_number,
                 'store_reference' => $pickup->store_reference,
                 'status' => $pickup->status,
+                'store_confirmed' => (bool) ($pickup->store_confirmed ?? false),
+                'store_confirmation_status' => $pickup->store_confirmation_status,
+                'store_confirmed_at' => $pickup->store_confirmed_at?->toIso8601String(),
                 'pickup_location_id' => $pickup->pickup_location_id !== null
                     ? (int) $pickup->pickup_location_id
                     : null,

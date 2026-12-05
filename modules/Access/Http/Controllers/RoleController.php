@@ -169,6 +169,15 @@ class RoleController extends Controller
             );
         }
 
+        try {
+            event(new \App\Events\UserAccessUpdated(
+                userId: null,
+                roleName: $role->name,
+                action: 'role_updated',
+            ));
+        } catch (\Throwable) {
+        }
+
         return ApiResponse::success(
             $role->load(
                 'permissions:id,name,group,label,description'

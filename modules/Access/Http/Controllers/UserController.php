@@ -100,6 +100,16 @@ class UserController extends Controller
             $user->syncPermissions($data['permissions'] ?? []);
         }
 
+        try {
+            $action = ($user->is_active === false) ? 'account_disabled' : 'permissions_updated';
+            event(new \App\Events\UserAccessUpdated(
+                userId: (int) $user->id,
+                roleName: $user->role,
+                action: $action,
+            ));
+        } catch (\Throwable) {
+        }
+
         return ApiResponse::success($user->load(['branch', 'merchant', 'roles:id,name,label', 'permissions:id,name,group']), 'User updated.');
     }
 
@@ -108,7 +118,16 @@ class UserController extends Controller
         if ($user->isSuperAdmin()) {
             return ApiResponse::error('Super admin cannot be deleted.', 422);
         }
+        $uid = (int) $user->id;
         $user->delete();
+        try {
+            event(new \App\Events\UserAccessUpdated(
+                userId: $uid,
+                roleName: null,
+                action: 'account_disabled',
+            ));
+        } catch (\Throwable) {
+        }
         return ApiResponse::success(null, 'User deleted.');
     }
 
@@ -118,6 +137,14 @@ class UserController extends Controller
             return ApiResponse::error('Super admin cannot be disabled.', 422);
         }
         $user->update(['is_active' => !$user->is_active]);
+        try {
+            event(new \App\Events\UserAccessUpdated(
+                userId: (int) $user->id,
+                roleName: $user->role,
+                action: $user->is_active ? 'permissions_updated' : 'account_disabled',
+            ));
+        } catch (\Throwable) {
+        }
         return ApiResponse::success($user, 'User status updated.');
     }
 }

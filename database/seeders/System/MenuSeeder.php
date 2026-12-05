@@ -53,7 +53,6 @@ class MenuSeeder extends Seeder
             ['section' => MenuSection::Admin->value, 'label' => 'Returns & Cancellations', 'route' => '/admin/returns', 'icon' => 'rollback', 'permission' => 'deliveries.view', 'sort_order' => 42, 'parent' => 'Operations'],
             ['section' => MenuSection::Admin->value, 'label' => 'Transfers', 'route' => '/admin/transfers', 'icon' => 'dispatches', 'permission' => 'transfers.view', 'sort_order' => 50, 'parent' => 'Operations'],
             ['section' => MenuSection::Admin->value, 'label' => 'Dispatches', 'route' => '/admin/dispatches', 'icon' => 'dispatches', 'permission' => 'dispatches.view', 'sort_order' => 60, 'parent' => 'Operations'],
-            ['section' => MenuSection::Admin->value, 'label' => 'Transport Management', 'route' => '/admin/transport', 'icon' => 'truck', 'permission' => 'transport.view', 'sort_order' => 65, 'parent' => 'Operations'],
 
             // Network — hub network config (branches, lanes, routes)
             ['section' => MenuSection::Admin->value, 'label' => 'Network', 'route' => null, 'icon' => 'branches', 'permission' => null, 'sort_order' => 30],

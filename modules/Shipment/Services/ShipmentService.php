@@ -1552,6 +1552,7 @@ final class ShipmentService
                 'pod_charge'                => $preview['pod_charge'],
                 'total_collectable_amount'  => $preview['new_total_collectable_amount'],
                 'total_collectable'         => $preview['new_total_collectable_amount'],
+                'pod_amount'                => $preview['new_total_collectable_amount'],
             ];
 
             $isAssignedToRider = in_array($shipment->status, [
@@ -1677,6 +1678,24 @@ final class ShipmentService
                 'distance_km'                  => $preview['distance_km'],
                 'delivery_charge_breakdown'    => $preview['breakdown'],
             ];
+
+            // Notify store via Webhook & broadcast real-time update
+            try {
+                app(\Modules\Webhook\Services\WebhookService::class)->queueShipmentEvent(
+                    $fresh,
+                    'shipment.location_updated',
+                    $fresh->pricing_update
+                );
+            } catch (\Throwable $e) {
+                report($e);
+            }
+
+            try {
+                if (class_exists(\App\Events\ShipmentStatusUpdated::class)) {
+                    event(new \App\Events\ShipmentStatusUpdated($fresh));
+                }
+            } catch (\Throwable) {
+            }
 
             return $fresh;
         });

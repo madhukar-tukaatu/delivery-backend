@@ -8,6 +8,7 @@ use Modules\Shipment\Http\Controllers\Api\AdminShipmentTaskController;
 use Modules\Shipment\Http\Controllers\Api\MerchantShipmentController;
 use Modules\Shipment\Http\Controllers\GatewayShipmentController;
 use Modules\Shipment\Http\Controllers\ShipmentController;
+use Modules\Shipment\Http\Controllers\ReturnRunController;
 use Modules\Shipment\Http\Controllers\StaffDeliveryLifecycleController;
 use Modules\Shipment\Http\Controllers\TransferController;
 
@@ -344,6 +345,23 @@ Route::prefix('v1/admin')
                 ]
             )->name('notifications.read-all');
         });
+
+        /*
+        |--------------------------------------------------------------------------
+        | Return Runs (RR) — bulk RTO handover runs
+        |--------------------------------------------------------------------------
+        */
+        Route::get('return-runs', [ReturnRunController::class, 'index'])->name('return-runs.index');
+        Route::get('return-runs/ready', [ReturnRunController::class, 'ready'])->name('return-runs.ready');
+        Route::get('return-runs/riders', [ReturnRunController::class, 'riders'])->name('return-runs.riders');
+        Route::post('return-runs', [ReturnRunController::class, 'store'])->name('return-runs.store');
+        Route::get('return-runs/{run}', [ReturnRunController::class, 'show'])->name('return-runs.show');
+        Route::post('return-runs/{run}/assign-rider', [ReturnRunController::class, 'assignRider'])->name('return-runs.assign-rider');
+        Route::post('return-runs/{run}/start', [ReturnRunController::class, 'start'])->name('return-runs.start');
+        Route::post('return-runs/{run}/items/{item}/mark-returned', [ReturnRunController::class, 'markReturned'])->name('return-runs.items.returned');
+        Route::post('return-runs/{run}/items/{item}/mark-failed', [ReturnRunController::class, 'markFailed'])->name('return-runs.items.failed');
+        Route::post('return-runs/{run}/complete-all', [ReturnRunController::class, 'completeAll'])->name('return-runs.complete-all');
+        Route::post('return-runs/{run}/close', [ReturnRunController::class, 'close'])->name('return-runs.close');
     });
 
 /*

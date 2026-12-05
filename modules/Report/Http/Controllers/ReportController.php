@@ -14,6 +14,9 @@ use Modules\Delivery\Models\DeliveryAssignment;
 use Modules\Merchant\Models\Merchant;
 use Modules\Settlement\Models\MerchantSettlement;
 use Modules\Shipment\Models\Shipment;
+use Modules\Report\Http\Requests\DeliveryOutcomeReportRequest;
+use Modules\Report\Services\DeliveryOutcomeReportService;
+
 
 class ReportController extends Controller
 {
@@ -175,4 +178,14 @@ class ReportController extends Controller
             'delivery_assignments' => $assignmentQuery->with('staff:id,name')->selectRaw('delivery_staff_id, count(*) as total')->groupBy('delivery_staff_id')->get(),
         ]);
     }
+
+
+    public function deliveryOutcomes(
+    DeliveryOutcomeReportRequest $request,
+    DeliveryOutcomeReportService $service
+) {
+    return ApiResponse::success(
+        $service->generate($request->user(), $request->validated())
+    );
+}
 }

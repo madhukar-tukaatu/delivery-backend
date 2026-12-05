@@ -100,14 +100,22 @@ class UserController extends Controller
             $user->syncPermissions($data['permissions'] ?? []);
         }
 
-        try {
-            $action = ($user->is_active === false) ? 'account_disabled' : 'permissions_updated';
+        if (! ($payload['is_active'] ?? true)) {
+            try {
+                $user->tokens()->delete();
+            } catch (\Throwable) {
+            }
             event(new \App\Events\UserAccessUpdated(
-                userId: (int) $user->id,
-                roleName: $user->role,
-                action: $action,
+                $user->id,
+                'account_disabled',
+                'Your account has been disabled by an administrator.'
             ));
-        } catch (\Throwable) {
+        } else {
+            event(new \App\Events\UserAccessUpdated(
+                $user->id,
+                'permissions_updated',
+                'Your role or permissions were updated by an administrator.'
+            ));
         }
 
         return ApiResponse::success($user->load(['branch', 'merchant', 'roles:id,name,label', 'permissions:id,name,group']), 'User updated.');
@@ -119,15 +127,16 @@ class UserController extends Controller
             return ApiResponse::error('Super admin cannot be deleted.', 422);
         }
         $uid = (int) $user->id;
-        $user->delete();
         try {
-            event(new \App\Events\UserAccessUpdated(
-                userId: $uid,
-                roleName: null,
-                action: 'account_disabled',
-            ));
+            $user->tokens()->delete();
         } catch (\Throwable) {
         }
+        $user->delete();
+        event(new \App\Events\UserAccessUpdated(
+            $uid,
+            'account_deleted',
+            'Your account has been removed by an administrator.'
+        ));
         return ApiResponse::success(null, 'User deleted.');
     }
 
@@ -136,14 +145,24 @@ class UserController extends Controller
         if ($user->isSuperAdmin()) {
             return ApiResponse::error('Super admin cannot be disabled.', 422);
         }
-        $user->update(['is_active' => !$user->is_active]);
-        try {
+        $nextActive = ! $user->is_active;
+        $user->update(['is_active' => $nextActive]);
+        if (! $nextActive) {
+            try {
+                $user->tokens()->delete();
+            } catch (\Throwable) {
+            }
             event(new \App\Events\UserAccessUpdated(
-                userId: (int) $user->id,
-                roleName: $user->role,
-                action: $user->is_active ? 'permissions_updated' : 'account_disabled',
+                $user->id,
+                'account_disabled',
+                'Your account has been disabled by an administrator.'
             ));
-        } catch (\Throwable) {
+        } else {
+            event(new \App\Events\UserAccessUpdated(
+                $user->id,
+                'permissions_updated',
+                'Your account access has been restored.'
+            ));
         }
         return ApiResponse::success($user, 'User status updated.');
     }

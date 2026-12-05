@@ -52,7 +52,7 @@ class ShipmentReturnService
                 && ! $shipment->picked_up_at
             ) {
                 throw ValidationException::withMessages([
-                    'status' => ['Cannot initiate return for a cancelled shipment that was never picked up or held at a branch.'],
+                    'status' => ['Cannot initiate return for a cancelled shipment that was never picked up.'],
                 ]);
             }
 

@@ -4,37 +4,29 @@ declare(strict_types=1);
 
 namespace App\Events;
 
-use Illuminate\Broadcasting\Channel;
 use Illuminate\Broadcasting\InteractsWithSockets;
 use Illuminate\Broadcasting\PrivateChannel;
 use Illuminate\Contracts\Broadcasting\ShouldBroadcastNow;
 use Illuminate\Foundation\Events\Dispatchable;
 use Illuminate\Queue\SerializesModels;
 
-class UserAccessUpdated implements ShouldBroadcastNow
+final class UserAccessUpdated implements ShouldBroadcastNow
 {
-    use Dispatchable, InteractsWithSockets, SerializesModels;
+    use Dispatchable;
+    use InteractsWithSockets;
+    use SerializesModels;
 
     public function __construct(
-        public readonly ?int $userId = null,
-        public readonly ?string $roleName = null,
+        public readonly int $userId,
         public readonly string $action = 'permissions_updated',
+        public readonly string $message = 'Your permissions were updated by an administrator.',
     ) {}
 
-    /**
-     * @return array<int, Channel>
-     */
     public function broadcastOn(): array
     {
-        $channels = [
-            new PrivateChannel('admin.dashboard'),
+        return [
+            new PrivateChannel("user.{$this->userId}"),
         ];
-
-        if ($this->userId && $this->userId > 0) {
-            $channels[] = new PrivateChannel("staff.{$this->userId}");
-        }
-
-        return $channels;
     }
 
     public function broadcastAs(): string
@@ -42,15 +34,12 @@ class UserAccessUpdated implements ShouldBroadcastNow
         return 'user.access.updated';
     }
 
-    /**
-     * @return array<string, mixed>
-     */
     public function broadcastWith(): array
     {
         return [
             'user_id' => $this->userId,
-            'role_name' => $this->roleName,
             'action' => $this->action,
+            'message' => $this->message,
             'occurred_at' => now()->toIso8601String(),
         ];
     }

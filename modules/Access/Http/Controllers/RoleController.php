@@ -167,15 +167,18 @@ class RoleController extends Controller
             $role->syncPermissions(
                 $data['permissions'] ?? []
             );
-        }
 
-        try {
-            event(new \App\Events\UserAccessUpdated(
-                userId: null,
-                roleName: $role->name,
-                action: 'role_updated',
-            ));
-        } catch (\Throwable) {
+            try {
+                $userIds = $role->users()->pluck('id');
+                foreach ($userIds as $uid) {
+                    event(new \App\Events\UserAccessUpdated(
+                        (int) $uid,
+                        'permissions_updated',
+                        "Permissions for role '{$role->label}' were updated by an administrator."
+                    ));
+                }
+            } catch (\Throwable) {
+            }
         }
 
         return ApiResponse::success(

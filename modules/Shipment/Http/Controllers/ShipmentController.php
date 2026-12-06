@@ -1164,6 +1164,25 @@ final class ShipmentController extends Controller
         );
     }
 
+    public function reopenForPickup(
+        Request $request,
+        Shipment $shipment,
+        \Modules\Shipment\Services\ShipmentService $service
+    ) {
+        $this->authorizeShipment($request, $shipment);
+
+        $updated = $service->reopenForPickup(
+            shipment: $shipment,
+            userId: $request->user()?->id,
+            reason: $request->input('reason', 'Re-opened for new pickup by branch manager.')
+        );
+
+        return ApiResponse::success(
+            $updated,
+            'Shipment re-opened for pickup.'
+        );
+    }
+
     /*
     |--------------------------------------------------------------------------
     | BRANCH SCOPE

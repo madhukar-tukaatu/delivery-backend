@@ -362,6 +362,7 @@ Route::prefix('v1/admin')
         Route::post('return-runs/{run}/items/{item}/mark-failed', [ReturnRunController::class, 'markFailed'])->name('return-runs.items.failed');
         Route::post('return-runs/{run}/complete-all', [ReturnRunController::class, 'completeAll'])->name('return-runs.complete-all');
         Route::post('return-runs/{run}/close', [ReturnRunController::class, 'close'])->name('return-runs.close');
+        Route::post('shipments/{shipment}/reopen-pickup', [ShipmentController::class, 'reopenForPickup'])->name('shipments.reopen-pickup');
     });
 
 /*

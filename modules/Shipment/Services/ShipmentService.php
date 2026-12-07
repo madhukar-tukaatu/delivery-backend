@@ -1552,6 +1552,7 @@ final class ShipmentService
                 'pod_charge'                => $preview['pod_charge'],
                 'total_collectable_amount'  => $preview['new_total_collectable_amount'],
                 'total_collectable'         => $preview['new_total_collectable_amount'],
+                'pod_amount'                => $preview['new_total_collectable_amount'],
             ];
 
             $isAssignedToRider = in_array($shipment->status, [
@@ -1677,6 +1678,77 @@ final class ShipmentService
                 'distance_km'                  => $preview['distance_km'],
                 'delivery_charge_breakdown'    => $preview['breakdown'],
             ];
+
+            // Notify store via Webhook & broadcast real-time update
+            try {
+                app(\Modules\Webhook\Services\WebhookService::class)->queueShipmentEvent(
+                    $fresh,
+                    'shipment.location_updated',
+                    $fresh->pricing_update
+                );
+            } catch (\Throwable $e) {
+                report($e);
+            }
+
+            try {
+                if (class_exists(\App\Events\ShipmentStatusUpdated::class)) {
+                    event(new \App\Events\ShipmentStatusUpdated($fresh));
+                }
+            } catch (\Throwable) {
+            }
+
+            return $fresh;
+        });
+    }
+
+    /**
+     * Re-open a pre-pickup cancelled shipment back to awaiting_pickup.
+     */
+    public function reopenForPickup(
+        Shipment $shipment,
+        ?int $userId = null,
+        ?string $reason = 'Re-opened for new pickup'
+    ): Shipment {
+        return DB::transaction(function () use ($shipment, $userId, $reason) {
+            $shipment = Shipment::query()->lockForUpdate()->findOrFail($shipment->id);
+
+            if ($shipment->status !== CourierStatus::CANCELLED) {
+                throw ValidationException::withMessages([
+                    'status' => ['Only cancelled shipments can be re-opened for pickup.'],
+                ]);
+            }
+
+            if ($shipment->current_branch_id || $shipment->picked_up_at) {
+                throw ValidationException::withMessages([
+                    'status' => ['This shipment was already picked up. Use Return to Store instead.'],
+                ]);
+            }
+
+            $oldStatus = $shipment->status;
+            $shipment->status = CourierStatus::AWAITING_PICKUP;
+            $shipment->merchant_status = CourierStatus::merchantStatus(CourierStatus::AWAITING_PICKUP);
+            $shipment->cancelled_at = null;
+            if (array_key_exists('cancel_reason', $this->shipmentColumns())) {
+                $shipment->cancel_reason = null;
+            }
+            $shipment->save();
+
+            $this->createTrackingEvent(
+                shipment: $shipment,
+                oldStatus: $oldStatus,
+                newStatus: CourierStatus::AWAITING_PICKUP,
+                description: $reason ?: 'Shipment re-opened for new pickup.',
+                createdBy: $userId
+            );
+
+            $fresh = $shipment->fresh();
+
+            try {
+                if (class_exists(\App\Events\ShipmentStatusUpdated::class)) {
+                    event(new \App\Events\ShipmentStatusUpdated($fresh));
+                }
+            } catch (\Throwable) {
+            }
 
             return $fresh;
         });

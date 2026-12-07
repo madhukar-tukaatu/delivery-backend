@@ -64,6 +64,14 @@ Route::prefix('v1/gateway')
                 'cancel',
             ]
         )->name('pickups.cancel');
+
+        Route::post(
+            'pickups/{requestNumber}/confirm',
+            [
+                GatewayPickupController::class,
+                'confirm',
+            ]
+        )->name('pickups.confirm');
     });
 
 /*

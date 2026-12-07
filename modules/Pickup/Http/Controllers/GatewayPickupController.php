@@ -144,4 +144,35 @@ final class GatewayPickupController extends Controller
             'Pickup request cancelled successfully.'
         );
     }
+
+    /**
+     * Confirm (or flag discrepancy on) picked-up shipments by the store.
+     */
+    public function confirm(
+        Request $request,
+        string $requestNumber
+    ): JsonResponse {
+        $merchantId = (int) $request->attributes->get('merchant_id');
+
+        abort_unless($merchantId > 0, 401, 'Invalid merchant authentication.');
+
+        $validated = $request->validate([
+            'status' => ['nullable', 'string', 'in:confirmed,partial,disputed'],
+            'confirmed_shipments' => ['nullable', 'array'],
+            'confirmed_shipments.*' => ['string', 'max:64'],
+            'confirmed_by' => ['nullable', 'string', 'max:120'],
+            'note' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        $updated = $this->pickupService->confirmByStore(
+            merchantId: $merchantId,
+            requestNumber: $requestNumber,
+            data: $validated,
+        );
+
+        return ApiResponse::success(
+            new GatewayPickupResource($updated),
+            'Pickup store confirmation recorded successfully.'
+        );
+    }
 }

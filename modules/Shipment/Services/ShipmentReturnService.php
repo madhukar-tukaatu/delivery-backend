@@ -39,11 +39,20 @@ class ShipmentReturnService
             // Cannot initiate return for terminal states
             if (in_array($shipment->status, [
                 CourierStatus::DELIVERED,
-                CourierStatus::CANCELLED,
                 CourierStatus::RETURNED_TO_MERCHANT,
             ], true)) {
                 throw ValidationException::withMessages([
                     'status' => ["Cannot initiate return for a {$shipment->status} shipment."],
+                ]);
+            }
+
+            if (
+                $shipment->status === CourierStatus::CANCELLED
+                && ! $shipment->current_branch_id
+                && ! $shipment->picked_up_at
+            ) {
+                throw ValidationException::withMessages([
+                    'status' => ['Cannot initiate return for a cancelled shipment that was never picked up.'],
                 ]);
             }
 

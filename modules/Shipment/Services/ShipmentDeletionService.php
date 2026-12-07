@@ -210,7 +210,7 @@ class ShipmentDeletionService
             : collect();
         $statementImpact = [];
         if ($statementLines->isNotEmpty()) {
-            $stmtIds = $statementLines->pluck('inter_branch_statement_id')->unique()->values();
+            $stmtIds = $statementLines->pluck('statement_id')->unique()->values();
             $statements = InterBranchStatement::query()->whereIn('id', $stmtIds)->get();
             foreach ($statements as $stmt) {
                 $statementImpact[] = [
@@ -419,7 +419,7 @@ class ShipmentDeletionService
             if (Schema::hasTable('inter_branch_statement_lines')) {
                 $affectedStmtIds = DB::table('inter_branch_statement_lines')
                     ->where('shipment_id', $shipment->id)
-                    ->pluck('inter_branch_statement_id')
+                    ->pluck('statement_id')
                     ->unique()
                     ->all();
 
@@ -428,7 +428,7 @@ class ShipmentDeletionService
                 foreach ($affectedStmtIds as $stmtId) {
                     if ($stmt = InterBranchStatement::query()->find($stmtId)) {
                         $sum = (float) DB::table('inter_branch_statement_lines')
-                            ->where('inter_branch_statement_id', $stmt->id)
+                            ->where('statement_id', $stmt->id)
                             ->sum('amount');
                         $stmt->update(['total_amount' => round($sum, 2)]);
                     }

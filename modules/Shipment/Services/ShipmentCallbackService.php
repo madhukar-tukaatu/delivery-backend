@@ -98,6 +98,11 @@ final class ShipmentCallbackService
         $this->dispatch($shipment, 'delivery.failed', $data);
     }
 
+    public function pickupFailed(Shipment $shipment, array $data = []): void
+    {
+        $this->dispatch($shipment, 'shipment.pickup_failed', $data);
+    }
+
     public function deliveryReattemptScheduled(Shipment $shipment, array $data = []): void
     {
         $this->dispatch($shipment, 'delivery.reattempt_scheduled', $data);

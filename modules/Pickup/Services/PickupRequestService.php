@@ -1237,6 +1237,17 @@ final class PickupRequestService
             $result->setRelation('pickupRequest', $completed);
         }
 
+        if ($result->shipment) {
+            try {
+                app(\Modules\Shipment\Services\ShipmentCallbackService::class)->pickupFailed($result->shipment, [
+                    'pickup_request_number' => $result->pickupRequest?->request_number,
+                    'reason' => $reason,
+                    'type' => $type,
+                ]);
+            } catch (\Throwable) {
+            }
+        }
+
         return $result;
     }
 
@@ -2278,7 +2289,7 @@ final class PickupRequestService
         User $user,
         string $reason
     ): PickupRequest {
-        return DB::transaction(
+        $fresh = DB::transaction(
             function () use (
                 $pickup,
                 $user,
@@ -2350,6 +2361,15 @@ final class PickupRequestService
                 return $this->get($pickup);
             }
         );
+
+        $this->callbacks->pickupFailed($fresh, $reason);
+
+        try {
+            app(\Modules\Pickup\Services\PickupRunService::class)->syncFromPickupRequest($fresh);
+        } catch (\Throwable) {
+        }
+
+        return $fresh;
     }
 
     /*

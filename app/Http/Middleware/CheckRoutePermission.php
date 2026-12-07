@@ -9,7 +9,7 @@ use Symfony\Component\HttpFoundation\Response;
 
 class CheckRoutePermission
 {
-    public function handle(Request $request, Closure $next): Response
+    public function handle(Request $request, Closure $next, ?string $requiredPermission = null): Response
     {
         $user = $request->user();
 
@@ -25,7 +25,7 @@ class CheckRoutePermission
         }
 
         $routeName = optional($request->route())->getName();
-        $permission = RoutePermissionMapper::fromRouteName($routeName);
+        $permission = $requiredPermission ?: RoutePermissionMapper::fromRouteName($routeName);
 
         if (!$permission) {
             return response()->json([

@@ -36,6 +36,8 @@ class ShipmentReturnService
                 ->lockForUpdate()
                 ->findOrFail($shipment->id);
 
+            if (\Modules\Shipment\Models\ShipmentReturn::where('shipment_id', $shipment->id)->where('kind', 'return_to_origin')->exists()) { return $shipment; }
+
             // Cannot initiate return for terminal states
             if (in_array($shipment->status, [
                 CourierStatus::DELIVERED,
@@ -70,19 +72,27 @@ class ShipmentReturnService
             if (DB::getSchemaBuilder()->hasTable('delivery_run_items')) {
                 DB::table('delivery_run_items')
                     ->where('shipment_id', $shipment->id)
-                    ->where('status', '!=', 'removed')
+                    ->whereNotIn('status', ['removed', 'failed', 'delivered'])
                     ->update([
                         'status' => 'removed',
                         'updated_at' => now(),
                     ]);
             }
 
+            app(ReverseReturnService::class)->book($shipment, [
+                'store_return_id' => 'rto-'.$shipment->id,
+                'reason' => $reason,
+                'items' => $shipment->packet_products ?: [['shipment_id' => $shipment->id, 'quantity' => $shipment->quantity ?: 1]],
+            ], 'return_to_origin');
+
             $oldStatus = $shipment->status;
             $currentBranchId = $shipment->current_branch_id ?? $shipment->destination_branch_id;
             $originBranchId = $shipment->origin_branch_id;
 
             // If the parcel is already physically at the origin branch node, it is ready for return handover
-            $isAlreadyAtOrigin = ($currentBranchId && $originBranchId && (int) $currentBranchId === (int) $originBranchId);
+            // The branch field can still point at origin while a pickup rider
+            // holds the parcel. Reverse branch receipt is the custody proof.
+            $isAlreadyAtOrigin = false;
 
             $targetStatus = $isAlreadyAtOrigin
                 ? CourierStatus::RETURNED_TO_ORIGIN
@@ -222,12 +232,17 @@ class ShipmentReturnService
     public function markReturnedToMerchant(
         Shipment $shipment,
         ?User $actor = null,
-        array $data = []
+        array $data = [],
+        bool $storeConfirmed = false,
     ): Shipment {
-        return DB::transaction(function () use ($shipment, $actor, $data) {
+        return DB::transaction(function () use ($shipment, $actor, $data, $storeConfirmed) {
             $shipment = Shipment::query()
                 ->lockForUpdate()
                 ->findOrFail($shipment->id);
+
+            if (! $storeConfirmed && \Modules\Shipment\Models\ShipmentReturn::where('shipment_id', $shipment->id)->where('kind', 'return_to_origin')->exists()) {
+                throw ValidationException::withMessages(['return' => ['Store must confirm receipt through the return gateway after rider handover.']]);
+            }
 
             if (! in_array($shipment->status, [
                 CourierStatus::RETURNED_TO_ORIGIN,

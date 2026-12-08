@@ -52,6 +52,9 @@ Route::prefix('v1/admin')
 
                 Route::get('staff', [ReportController::class, 'staff'])
                     ->name('staff');
+
+                    Route::get('delivery-outcomes', [ReportController::class, 'deliveryOutcomes'])
+    ->name('delivery-outcomes.index');
             });
         });
     });

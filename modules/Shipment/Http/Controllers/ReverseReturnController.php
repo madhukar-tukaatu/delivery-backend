@@ -51,7 +51,7 @@ class ReverseReturnController extends Controller
     }
     public function runs(Request $request) {
         $returns = $this->scope($request, ShipmentReturn::query());
-        $runs = ReturnRun::with('items.shipment')->whereHas('items', fn ($q) => $this->scope($request, $q))->latest('id');
+        $runs = ReturnRun::with('shipmentReturns.shipment')->whereHas('shipmentReturns', fn ($q) => $this->scope($request, $q))->latest('id');
         return ApiResponse::success(['runs'=>$runs->paginate(max(1,min(100,$request->integer('per_page',20)))), 'stats'=>[
             'ready'=>(clone $returns)->where('status','requested')->count(),
             'by_status'=>(clone $returns)->selectRaw('status, count(*) as total')->groupBy('status')->pluck('total','status'),
@@ -65,7 +65,7 @@ class ReverseReturnController extends Controller
         return ApiResponse::success($this->returns->createRun($data['return_ids'], $data['rider_id'], $branch));
     }
     public function showRun(Request $request, int $id) {
-        $run = ReturnRun::whereHas('items', fn ($q) => $this->scope($request, $q))->with('items.events', 'items.shipment')->findOrFail($id);
+        $run = ReturnRun::whereHas('shipmentReturns', fn ($q) => $this->scope($request, $q))->with('shipmentReturns.events', 'shipmentReturns.shipment')->findOrFail($id);
         return ApiResponse::success($run);
     }
     public function staffIndex(Request $request) {

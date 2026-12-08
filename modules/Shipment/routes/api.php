@@ -504,9 +504,9 @@ Route::prefix('v1/gateway')->middleware('merchant.api-key')->group(function () {
 });
 Route::prefix('v1/admin')->middleware(['auth:sanctum','branch.scope','route.permission'])->group(function () {
     Route::get('return-requests', [\Modules\Shipment\Http\Controllers\ReverseReturnController::class, 'index'])->name('admin.deliveries.returns.index');
-    Route::get('return-runs', [\Modules\Shipment\Http\Controllers\ReverseReturnController::class, 'runs'])->name('admin.deliveries.return-runs.index');
-    Route::get('return-runs/{id}', [\Modules\Shipment\Http\Controllers\ReverseReturnController::class, 'showRun'])->name('admin.deliveries.return-runs.show');
-    Route::post('return-runs', [\Modules\Shipment\Http\Controllers\ReverseReturnController::class, 'createRun'])->name('admin.deliveries.return-runs.assign');
+    Route::get('reverse-return-runs', [\Modules\Shipment\Http\Controllers\ReverseReturnController::class, 'runs'])->name('admin.deliveries.return-runs.index');
+    Route::get('reverse-return-runs/{id}', [\Modules\Shipment\Http\Controllers\ReverseReturnController::class, 'showRun'])->name('admin.deliveries.return-runs.show');
+    Route::post('reverse-return-runs', [\Modules\Shipment\Http\Controllers\ReverseReturnController::class, 'createRun'])->name('admin.deliveries.return-runs.assign');
     Route::post('return-requests/{id}/{action}', [\Modules\Shipment\Http\Controllers\ReverseReturnController::class, 'branchAction'])->name('admin.deliveries.returns.assign');
 });
 Route::prefix('v1/staff')->middleware('auth:sanctum')->group(function () {

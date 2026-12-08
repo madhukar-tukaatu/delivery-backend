@@ -1455,10 +1455,16 @@ final class ShipmentService
         $chargeDifference = round($newDeliveryCharge - $oldDeliveryCharge, 2);
 
         $paidBy = strtolower((string) ($shipment->delivery_charge_paid_by ?? 'merchant'));
+        $paymentType = strtolower((string) ($shipment->payment_type ?? $shipment->payment_method ?? ''));
+        $isPod = in_array($paymentType, ['pod', 'cod', 'to_pay'], true);
         $podAmount = (float) ($shipment->pod_amount ?? 0);
 
-        $oldCollectable = (float) ($shipment->total_collectable_amount ?? $shipment->total_collectable ?? ($podAmount + ($paidBy === 'customer' ? $oldDeliveryCharge : 0)));
-        $newCollectable = round($podAmount + ($paidBy === 'customer' ? $newDeliveryCharge : 0), 2);
+        $oldCollectable = $isPod
+            ? round((float) ($shipment->total_collectable_amount ?? $shipment->total_collectable ?? ($podAmount > 0 ? $podAmount : ($paidBy === 'customer' ? $oldDeliveryCharge : 0))), 2)
+            : 0.0;
+        $newCollectable = $isPod
+            ? ($paidBy === 'customer' ? round(max(0, $oldCollectable + $chargeDifference), 2) : $oldCollectable)
+            : 0.0;
 
         // Calculate distance
         $distanceKm = data_get($priced, 'breakdown.delivery_branch.distance_km');

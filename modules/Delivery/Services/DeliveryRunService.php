@@ -1088,7 +1088,7 @@ final class DeliveryRunService
                 if (! $shipment) {
                     continue;
                 }
-                if ($action === 'return') {
+                if ($action === 'return' || (int) $shipment->failed_attempts >= 3) {
                     $this->initiateReturn($shipment, $run, $item, $actor);
                     $item->update(['outcome' => 'returned']);
                 } else {
@@ -1706,8 +1706,8 @@ final class DeliveryRunService
             'merchant_status' => CourierStatus::merchantStatus(CourierStatus::SORTED_FOR_DELIVERY),
             'current_branch_id' => $shipment->current_branch_id ?: $shipment->destination_branch_id ?: $run->branch_id,
         ];
-        if ($item && Schema::hasColumn('shipments', 'failed_attempts')) {
-            $updates['failed_attempts'] = (int) ($shipment->failed_attempts ?? 0) + 1;
+        if ((int) $shipment->failed_attempts >= 3) {
+            throw ValidationException::withMessages(['shipment'=>['Three delivery attempts exhausted; return to store is required.']]);
         }
         $shipment->update($updates);
 
@@ -1737,21 +1737,11 @@ final class DeliveryRunService
 
     private function initiateReturn(Shipment $shipment, DeliveryRun $run, DeliveryRunItem $item, User $actor): void
     {
-        $shipment->update([
-            'status' => CourierStatus::RETURN_INITIATED,
-            'merchant_status' => CourierStatus::merchantStatus(CourierStatus::RETURN_INITIATED),
-            'current_branch_id' => $shipment->current_branch_id ?: $shipment->destination_branch_id ?: $run->branch_id,
-        ]);
-        $this->tracking->record(
-            $shipment->fresh(),
-            CourierStatus::RETURN_INITIATED,
-            'Return to merchant started after failed delivery on '.$run->run_number.($item->reason ? ': '.$item->reason : '.'),
-            $actor->id
-        );
-        try {
-            app(\Modules\Webhook\Services\WebhookService::class)->queueShipmentEvent($shipment->fresh(), 'delivery.return_initiated');
-        } catch (\Throwable $e) {
-            Log::info('delivery_run.return_webhook_skipped', ['shipment_id' => $shipment->id, 'error' => $e->getMessage()]);
+        app(\Modules\Shipment\Services\ShipmentReturnService::class)->initiateReturn($shipment, $item->reason ?: 'Return after failed delivery', $actor, 'delivery_run');
+        $return = \Modules\Shipment\Models\ShipmentReturn::where('shipment_id', $shipment->id)->where('kind', 'return_to_origin')->firstOrFail();
+        // Run closure is branch receipt of the failed parcel.
+        if ($return->status === 'awaiting_branch') {
+            app(\Modules\Shipment\Services\ReverseReturnService::class)->transition($return, 'receive', $actor);
         }
     }
 

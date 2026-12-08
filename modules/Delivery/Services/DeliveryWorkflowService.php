@@ -635,7 +635,13 @@ class DeliveryWorkflowService
                 $this->ensureRider($delivery, $user, allowManager: true);
             }
 
-            $shipment = $delivery->shipment;
+            $shipment = Shipment::whereKey($delivery->shipment_id)->lockForUpdate()->firstOrFail();
+            if ($delivery->status === 'failed') { return $shipment; }
+            if (in_array($delivery->status, ['delivered', 'cancelled'], true)) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['status'=>['This delivery is already closed.']]);
+            }
+            // Calls before arrival requeue without consuming a doorstep attempt.
+            $attempts = (int) $shipment->failed_attempts + ($delivery->arrived_at ? 1 : 0);
 
             $delivery->update([
                 'status' => 'failed',
@@ -649,14 +655,22 @@ class DeliveryWorkflowService
                 'merchant_status' => CourierStatus::merchantStatus(CourierStatus::DELIVERY_FAILED),
             ]);
 
+            $shipment->update(['failed_attempts'=>$attempts]);
             $this->trackingService->record($shipment->fresh(), CourierStatus::DELIVERY_FAILED, $reason, $user->id);
             $this->webhookService->queueShipmentEvent($shipment->fresh(), 'delivery.failed');
             $this->callbacks->deliveryFailed($shipment->fresh(), [
                 'rider' => ['id' => $user->id, 'name' => $user->name],
                 'reason' => $reason,
                 'failed_at' => $delivery->failed_at?->toIso8601String(),
+                'counted_attempt' => (bool) $delivery->arrived_at,
+                'failed_attempts' => $attempts,
             ]);
 
+            if ($attempts >= 3) {
+                // Preserve the failed run item so branch closure can receive it.
+                $this->syncDeliveryRun((int) $delivery->id);
+                app(\Modules\Shipment\Services\ShipmentReturnService::class)->initiateReturn($shipment, $reason, $user, 'delivery_attempt_limit');
+            }
             $freshDelivery = $delivery->fresh(['shipment', 'rider']);
             $freshShipment = $shipment->fresh();
 

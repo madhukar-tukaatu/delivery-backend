@@ -1110,6 +1110,36 @@ final class ShipmentService
     | CANCEL SHIPMENT (Gateway / Store API)
     |--------------------------------------------------------------------------
     */
+    public function unassignFromGateway(Shipment $shipment, ?string $reason = null): array
+    {
+        return DB::transaction(function () use ($shipment, $reason) {
+            $shipment = Shipment::withTrashed()->whereKey($shipment->id)->lockForUpdate()->firstOrFail();
+            if ($shipment->status === 'unassigned') {
+                return ['tracking_number' => $shipment->tracking_number, 'status' => 'unassigned'];
+            }
+            if (! in_array($shipment->status, [CourierStatus::BOOKED, CourierStatus::AWAITING_PICKUP, CourierStatus::PICKUP_ASSIGNED], true)) {
+                throw ValidationException::withMessages(['status' => ['Cannot unassign after pickup custody.']]);
+            }
+            $links = DB::table('pickup_request_shipments')->where('shipment_id', $shipment->id)->whereNull('removed_at')->lockForUpdate()->get();
+            foreach ($links as $link) {
+                $pickup = DB::table('pickup_requests')->where('id', $link->pickup_request_id)->lockForUpdate()->first();
+                if (! $pickup || ! in_array($pickup->status, ['requested', 'assigned', 'accepted', 'started', 'arrived'], true)
+                    || ! empty($pickup->picked_up_at) || ! empty($pickup->store_confirmed_at)) {
+                    throw ValidationException::withMessages(['status' => ['Cannot unassign after pickup.collected or pickup.store_confirm.']]);
+                }
+                DB::table('pickup_request_shipments')->where('id', $link->id)->update([
+                    'removed_at' => now(), 'status' => 'removed', 'remarks' => $reason, 'updated_at' => now(),
+                ]);
+                $count = DB::table('pickup_request_shipments')->where('pickup_request_id', $pickup->id)->whereNull('removed_at')->count();
+                // An empty PR remains reusable; withdrawal is not cancellation.
+                DB::table('pickup_requests')->where('id', $pickup->id)->update(['parcel_quantity' => $count, 'updated_at' => now()]);
+            }
+            $shipment->update(['unassigned_merchant_order_id' => $shipment->merchant_order_id, 'merchant_order_id' => null, 'status' => 'unassigned', 'merchant_status' => 'unassigned', 'remarks' => $reason]);
+            $shipment->delete();
+            return ['tracking_number' => $shipment->tracking_number, 'status' => 'unassigned'];
+        });
+    }
+
     public function cancelFromGateway(
         Shipment $shipment,
         ?string $reason = 'Shipment cancelled by store.'

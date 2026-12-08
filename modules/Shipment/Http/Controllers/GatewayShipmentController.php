@@ -389,6 +389,14 @@ final class GatewayShipmentController extends Controller
     /**
      * POST /api/v1/gateway/shipments/{trackingNumber}/cancel
      */
+    public function unassign(Request $request, string $trackingNumber): JsonResponse
+    {
+        $data = $request->validate(['reason' => 'nullable|string|max:1000']);
+        $shipment = Shipment::withTrashed()->where('merchant_id', (int) $request->attributes->get('merchant_id'))
+            ->where('tracking_number', $trackingNumber)->firstOrFail();
+        return ApiResponse::success($this->shipmentService->unassignFromGateway($shipment, $data['reason'] ?? null));
+    }
+
     public function cancel(
         Request $request,
         string $trackingNumber

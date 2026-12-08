@@ -71,7 +71,7 @@ class ReverseReturnService
             foreach ($returns as $return) {
                 $this->require((int) $return->current_branch_id === $branch && ($return->status === 'requested' || ($return->status === 'at_branch' && $return->route_index === count($return->route_branch_ids) - 1)) && ! $return->return_run_id, 'All returns must be unassigned and ready at this branch.');
             }
-            $run = ReturnRun::create(['run_number'=>'RR-'.Str::upper(Str::random(12)), 'branch_id'=>$branch, 'rider_id'=>$riderId]);
+            $run = ReturnRun::create(['run_number'=>'RR-'.Str::upper(Str::random(12)), 'branch_id'=>$branch, 'rider_user_id'=>$riderId, 'status'=>ReturnRun::STATUS_ASSIGNED]);
             foreach ($returns as $return) {
                 $pickup = $return->status === 'requested';
                 $return->update(['return_run_id'=>$run->id, 'rider_id'=>$riderId, 'status'=>$pickup ? 'assigned' : 'store_assigned']);

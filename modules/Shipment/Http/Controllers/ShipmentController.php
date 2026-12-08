@@ -995,6 +995,7 @@ final class ShipmentController extends Controller
             'receiver_name'     => ['nullable', 'string', 'max:150'],
             'receiver_phone'    => ['nullable', 'string', 'max:50'],
             'receiver_email'    => ['nullable', 'email', 'max:150'],
+            'reassign_rider'    => ['nullable', 'boolean'],
         ]);
 
         $updated = $service->updateDeliveryLocation($shipment, $data, $request->user()?->id);

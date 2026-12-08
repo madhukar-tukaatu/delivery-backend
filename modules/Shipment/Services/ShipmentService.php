@@ -1629,6 +1629,38 @@ final class ShipmentService
             $filtered = array_intersect_key($updatePayload, $columns);
             $shipment->update($filtered);
 
+            // Re-resolve transfer route / next hop for the updated destination branch
+            $shipment->refresh();
+            $routeProgress = app(TransferRouteProgressService::class)->resolveForShipment($shipment, null, true);
+            $routeUpdates = [];
+            if (!empty($routeProgress['has_route']) && empty($routeProgress['is_at_destination'])) {
+                $routeUpdates = [
+                    'transfer_route_id'  => $routeProgress['transfer_route_id'] ?? null,
+                    'next_hop_branch_id' => $routeProgress['next_hop_branch_id'] ?? null,
+                    'path_text'          => $routeProgress['path_text'] ?? null,
+                    'route_code'         => $routeProgress['route_code'] ?? null,
+                    'route_name'         => $routeProgress['route_name'] ?? null,
+                    'route_type'         => 'inter_branch',
+                ];
+            } else {
+                $routeUpdates = [
+                    'transfer_route_id'  => null,
+                    'next_hop_branch_id' => null,
+                    'path_text'          => null,
+                    'route_code'         => null,
+                    'route_name'         => null,
+                    'route_type'         => 'same_branch',
+                ];
+                if ($shipment->status === CourierStatus::SORTED_FOR_TRANSFER && !empty($routeProgress['is_at_destination'])) {
+                    $routeUpdates['status'] = CourierStatus::SORTED_FOR_DELIVERY;
+                    $newStatus = CourierStatus::SORTED_FOR_DELIVERY;
+                }
+            }
+            $filteredRouteUpdates = array_intersect_key($routeUpdates, $columns);
+            if ($filteredRouteUpdates !== []) {
+                $shipment->update($filteredRouteUpdates);
+            }
+
             // Synchronize secondary tables if they exist
             if (DB::getSchemaBuilder()->hasTable('shipment_charges')) {
                 DB::table('shipment_charges')

@@ -21,11 +21,7 @@ use Modules\Tracking\Models\TrackingEvent;
 
 class Shipment extends Model
 {
-<<<<<<< HEAD
-    use \Illuminate\Database\Eloquent\SoftDeletes;
-=======
     use SoftDeletes;
->>>>>>> origin/main
 
     protected $guarded = [];
 

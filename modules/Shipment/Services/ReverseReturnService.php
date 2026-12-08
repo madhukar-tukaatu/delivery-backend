@@ -77,7 +77,7 @@ class ReverseReturnService
                 $return->update(['return_run_id'=>$run->id, 'rider_id'=>$riderId, 'status'=>$pickup ? 'assigned' : 'store_assigned']);
                 $this->emit($return, $pickup ? 'return.pickup.assign_rider' : 'return.store.assign_rider');
             }
-            return $run->fresh(['items.shipment']);
+            return $run->fresh(['shipmentReturns.shipment']);
         });
     }
 

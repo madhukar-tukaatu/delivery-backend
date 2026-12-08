@@ -9,6 +9,7 @@ use App\Support\ApiResponse;
 use App\Support\CourierStatus;
 use Illuminate\Http\Request;
 use Modules\Shipment\Models\Shipment;
+use Modules\Shipment\Services\ShipmentDeletionService;
 use Modules\Shipment\Services\ShipmentReturnService;
 use Modules\Shipment\Services\ShipmentService;
 
@@ -28,13 +29,13 @@ final class ShipmentController extends Controller
             ->with([
                 'merchant:id,name,code,external_store_id,marketplace_id',
                 'merchant.marketplace:id,name,code',
-                'originBranch',
-                'originSubBranch',
-                'destinationBranch',
-                'destinationSubBranch',
-                'currentBranch',
-                'currentSubBranch',
-                'nextHopBranch',
+                'originBranch:id,name,code',
+                'originSubBranch:id,name,code',
+                'destinationBranch:id,name,code',
+                'destinationSubBranch:id,name,code',
+                'currentBranch:id,name,code',
+                'currentSubBranch:id,name,code',
+                'nextHopBranch:id,name,code',
             ])
             ->latest();
 
@@ -420,7 +421,8 @@ final class ShipmentController extends Controller
             }
         }
 
-        // is_transfer, hop_meta, etc. already on $appends â€“ no extra append() needed
+        // Append full route progress for the detailed drawer view
+        $shipment->append(['route_progress', 'hop_meta']);
 
         $payload = $shipment->toArray();
 
@@ -906,6 +908,41 @@ final class ShipmentController extends Controller
 
     /*
     |--------------------------------------------------------------------------
+    | DELETE IMPACT & DESTROY
+    |--------------------------------------------------------------------------
+    */
+
+    public function deleteImpact(
+        Request $request,
+        Shipment $shipment,
+        ShipmentDeletionService $deletionService
+    ) {
+        $this->authorizeShipment($request, $shipment);
+
+        return ApiResponse::success(
+            $deletionService->analyzeImpact($shipment),
+            'Shipment deletion impact analyzed.'
+        );
+    }
+
+    public function destroy(
+        Request $request,
+        Shipment $shipment,
+        ShipmentDeletionService $deletionService
+    ) {
+        $this->authorizeShipment($request, $shipment);
+
+        $force = $request->boolean('force', false);
+        $impact = $deletionService->delete($shipment, $request->user(), $force);
+
+        return ApiResponse::success(
+            $impact,
+            'Shipment deleted successfully.'
+        );
+    }
+
+    /*
+    |--------------------------------------------------------------------------
     | PREVIEW DELIVERY LOCATION RECALCULATION
     |--------------------------------------------------------------------------
     */
@@ -958,6 +995,7 @@ final class ShipmentController extends Controller
             'receiver_name'     => ['nullable', 'string', 'max:150'],
             'receiver_phone'    => ['nullable', 'string', 'max:50'],
             'receiver_email'    => ['nullable', 'email', 'max:150'],
+            'reassign_rider'    => ['nullable', 'boolean'],
         ]);
 
         $updated = $service->updateDeliveryLocation($shipment, $data, $request->user()?->id);
@@ -975,6 +1013,31 @@ final class ShipmentController extends Controller
                 'currentSubBranch',
             ]),
             'Customer delivery location updated and delivery charge recalculated.'
+        );
+    }
+
+    public function reconcile(
+        Request $request,
+        Shipment $shipment,
+        ShipmentService $service
+    ) {
+        $this->authorizeShipment($request, $shipment);
+
+        $reconciled = $service->reconcileShipment($shipment, $request->user()?->id);
+
+        return ApiResponse::success(
+            $reconciled->fresh([
+                'merchant',
+                'items',
+                'trackingEvents',
+                'originBranch',
+                'originSubBranch',
+                'destinationBranch',
+                'destinationSubBranch',
+                'currentBranch',
+                'currentSubBranch',
+            ]),
+            'Shipment route, delivery charge, and POD total reconciled.'
         );
     }
 
@@ -1124,6 +1187,25 @@ final class ShipmentController extends Controller
         return ApiResponse::success(
             $shipment,
             'Shipment marked as returned to merchant.'
+        );
+    }
+
+    public function reopenForPickup(
+        Request $request,
+        Shipment $shipment,
+        \Modules\Shipment\Services\ShipmentService $service
+    ) {
+        $this->authorizeShipment($request, $shipment);
+
+        $updated = $service->reopenForPickup(
+            shipment: $shipment,
+            userId: $request->user()?->id,
+            reason: $request->input('reason', 'Re-opened for new pickup by branch manager.')
+        );
+
+        return ApiResponse::success(
+            $updated,
+            'Shipment re-opened for pickup.'
         );
     }
 

@@ -103,6 +103,21 @@ Route::prefix('v1/admin')
             ->middleware(['route.permission'])
             ->name('deliveries.runs.cancel.assign');
 
+        Route::put('deliveries/runs/{run}', [DeliveryRunController::class, 'update'])
+            ->whereNumber('run')
+            ->middleware(['route.permission'])
+            ->name('deliveries.runs.update');
+
+        Route::get('deliveries/runs/{run}/delete-impact', [DeliveryRunController::class, 'deleteImpact'])
+            ->whereNumber('run')
+            ->middleware(['route.permission'])
+            ->name('deliveries.runs.delete_impact.delete');
+
+        Route::delete('deliveries/runs/{run}', [DeliveryRunController::class, 'destroy'])
+            ->whereNumber('run')
+            ->middleware(['route.permission'])
+            ->name('deliveries.runs.destroy');
+
         Route::get('deliveries', [DeliveryController::class, 'index'])
             ->middleware(['route.permission'])
             ->name('deliveries.index');
@@ -126,6 +141,38 @@ Route::prefix('v1/admin')
         Route::post('deliveries/{delivery}/failed', [DeliveryController::class, 'failed'])
             ->middleware(['route.permission'])
             ->name('deliveries.failed');
+
+        Route::post('deliveries/{delivery}/retry', [DeliveryController::class, 'retry'])
+            ->middleware(['route.permission'])
+            ->name('deliveries.retry.assign');
+
+        Route::post('deliveries/{delivery}/return-to-store', [DeliveryController::class, 'returnToStore'])
+            ->middleware(['route.permission'])
+            ->name('deliveries.return.assign');
+
+        Route::post('deliveries/{delivery}/cancel', [DeliveryController::class, 'cancel'])
+            ->middleware(['route.permission'])
+            ->name('deliveries.cancel.assign');
+
+        Route::get('deliveries/{delivery}', [DeliveryController::class, 'show'])
+            ->whereNumber('delivery')
+            ->middleware(['route.permission'])
+            ->name('deliveries.show');
+
+        Route::put('deliveries/{delivery}', [DeliveryController::class, 'update'])
+            ->whereNumber('delivery')
+            ->middleware(['route.permission'])
+            ->name('deliveries.update');
+
+        Route::get('deliveries/{delivery}/delete-impact', [DeliveryController::class, 'deleteImpact'])
+            ->whereNumber('delivery')
+            ->middleware(['route.permission'])
+            ->name('deliveries.delete_impact.delete');
+
+        Route::delete('deliveries/{delivery}', [DeliveryController::class, 'destroy'])
+            ->whereNumber('delivery')
+            ->middleware(['route.permission'])
+            ->name('deliveries.destroy');
     });
 
 /*

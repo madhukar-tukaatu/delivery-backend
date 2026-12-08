@@ -512,6 +512,35 @@ final class PickupController extends Controller
         );
     }
 
+    /*
+    |--------------------------------------------------------------------------
+    | DETACH UNCOLLECTED / MISSING SHIPMENT
+    |--------------------------------------------------------------------------
+    */
+
+    public function detachShipment(
+        Request $request,
+        PickupRequestModel $pickup,
+        Shipment $shipment,
+        PickupRequestService $service
+    ) {
+        $validated = $request->validate([
+            'reason' => 'nullable|string|max:500',
+        ]);
+
+        $updated = $service->detachUncollectedShipment(
+            pickup: $pickup,
+            shipment: $shipment,
+            actor: $request->user(),
+            reason: trim((string) ($validated['reason'] ?? '')) ?: 'Parcel missing / not ready at merchant'
+        );
+
+        return ApiResponse::success(
+            $updated,
+            'Uncollected shipment detached from pickup.'
+        );
+    }
+
 
     /*
     |--------------------------------------------------------------------------

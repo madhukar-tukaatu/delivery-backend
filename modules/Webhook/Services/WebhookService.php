@@ -9,7 +9,7 @@ use Modules\Webhook\Models\WebhookDeliveryLog;
 
 class WebhookService
 {
-    public function queueShipmentEvent(Shipment $shipment, string $event): void
+    public function queueShipmentEvent(Shipment $shipment, string $event, array $extra = []): void
     {
         if (!$shipment->merchant_id) {
             return;
@@ -25,7 +25,7 @@ class WebhookService
                 continue;
             }
 
-            $payload = [
+            $payload = array_merge([
                 'event' => $event,
                 'tracking_number' => $shipment->tracking_number,
                 'merchant_order_id' => $shipment->merchant_order_id,
@@ -34,11 +34,11 @@ class WebhookService
                 'pod_amount' => (float) $shipment->pod_amount,
                 'delivery_charge' => (float) $shipment->delivery_charge,
                 'updated_at' => now()->toIso8601String(),
-            ];
+            ], $extra);
 
             $signature = $webhook->secret ? hash_hmac('sha256', json_encode($payload), $webhook->secret) : null;
 
-            WebhookDeliveryLog::create([
+            $log = WebhookDeliveryLog::create([
                 'merchant_id' => $shipment->merchant_id,
                 'shipment_id' => $shipment->id,
                 'event' => $event,
@@ -48,6 +48,14 @@ class WebhookService
                 'status' => 'pending',
                 'next_retry_at' => now(),
             ]);
+
+            try {
+                \Modules\Webhook\Jobs\SendWebhookJob::dispatch($log->id)
+                    ->afterCommit()
+                    ->onQueue('webhooks');
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::info('webhook.dispatch_skipped', ['log_id' => $log->id, 'error' => $e->getMessage()]);
+            }
         }
     }
 

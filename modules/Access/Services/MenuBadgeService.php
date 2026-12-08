@@ -3,13 +3,17 @@
 namespace Modules\Access\Services;
 
 use App\Models\User;
+use App\Support\CourierStatus;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
+use Modules\Delivery\Models\DeliveryAssignment;
 use Modules\Delivery\Models\DeliveryRun;
 use Modules\Delivery\Services\DeliveryRunService;
+use Modules\Merchant\Models\Merchant;
 use Modules\Shipment\Http\Controllers\TransferController;
+use Modules\Shipment\Models\Shipment;
 
 /**
  * Sidebar badge counts ("work waiting") keyed by menu path.
@@ -61,12 +65,19 @@ class MenuBadgeService
 
         if ($this->allowed($user, 'deliveries.view')) {
             $out['/admin/deliveries'] = $this->safe('deliveries', fn () => $this->deliveryBadges($branchId));
+            $out['/admin/returns'] = $this->safe('returns', fn () => array_merge(
+                $this->returnBadges($branchId),
+                $this->cancellationBadges($branchId),
+            ));
         }
         if ($this->allowed($user, 'transfers.view')) {
             $out['/admin/transfers'] = $this->safe('transfers', fn () => $this->transferBadges($user, $branchId));
         }
         if ($this->allowed($user, 'pickups.view')) {
             $out['/admin/pickups'] = $this->safe('pickups', fn () => $this->pickupBadges($branchId));
+        }
+        if ($this->allowed($user, 'merchants.view')) {
+            $out['/admin/merchant-applications'] = $this->safe('merchant_applications', fn () => $this->merchantApplicationBadges($branchId));
         }
 
         return $out;
@@ -76,19 +87,28 @@ class MenuBadgeService
     {
         $ready = $this->runs->readyQuery($branchId)->count();
 
-        $runs = DeliveryRun::query()
+        $outForDelivery = DeliveryAssignment::query()
             ->when($branchId > 0, fn ($q) => $q->whereIn('branch_id', $this->runs->branchFamily($branchId)))
-            ->whereIn('status', DeliveryRun::ACTIVE_STATUSES)
-            ->selectRaw('status, COUNT(*) c')
-            ->groupBy('status')
-            ->pluck('c', 'status');
-        $toClose = (int) ($runs[DeliveryRun::STATUS_COMPLETED] ?? 0);
-        $active = (int) $runs->sum() - $toClose;
+            ->where('status', 'out_for_delivery')
+            ->count();
+
+        $failed = DeliveryAssignment::query()
+            ->when($branchId > 0, fn ($q) => $q->whereIn('branch_id', $this->runs->branchFamily($branchId)))
+            ->where('status', 'failed')
+            ->whereHas('shipment', function ($sq) {
+                $sq->whereNotIn('status', [
+                    CourierStatus::SORTED_FOR_DELIVERY,
+                    CourierStatus::RETURN_INITIATED,
+                    CourierStatus::CANCELLED,
+                    CourierStatus::DELIVERED,
+                ]);
+            })
+            ->count();
 
         return [
-            ['key' => 'ready', 'count' => $ready, 'label' => 'parcels ready for a delivery run', 'color' => '#1677ff'],
-            ['key' => 'runs', 'count' => $active, 'label' => 'delivery runs open or on the road', 'color' => '#722ed1'],
-            ['key' => 'close', 'count' => $toClose, 'label' => 'delivery runs back and waiting to close', 'color' => '#f5222d'],
+            ['key' => 'ready', 'count' => $ready, 'label' => 'Ready to Assign', 'color' => '#faad14'],
+            ['key' => 'out_for_delivery', 'count' => $outForDelivery, 'label' => 'Out for Delivery', 'color' => '#1677ff'],
+            ['key' => 'failed', 'count' => $failed, 'label' => 'Failed Deliveries', 'color' => '#cf1322'],
         ];
     }
 
@@ -116,8 +136,8 @@ class MenuBadgeService
         }
 
         return [
-            ['key' => 'incoming', 'count' => $incoming, 'label' => 'TRs in transit to receive', 'color' => '#13c2c2'],
-            ['key' => 'outbound', 'count' => $outbound, 'label' => 'parcels ready to send', 'color' => '#fa8c16'],
+            ['key' => 'incoming', 'count' => $incoming, 'label' => 'Incoming TR Containers in Transit', 'color' => '#0284c7'],
+            ['key' => 'outbound', 'count' => $outbound, 'label' => 'Parcels Ready to Send', 'color' => '#faad14'],
         ];
     }
 
@@ -129,13 +149,40 @@ class MenuBadgeService
         $base = DB::table('pickup_requests')
             ->when($branchId > 0, fn ($q) => $q->where('pickup_branch_id', $branchId));
 
-        $new = (clone $base)->where('status', 'requested')->count();
-        $incoming = (clone $base)->whereIn('status', ['collected', 'on_way_to_branch'])->count();
+        $requested = (clone $base)->whereIn('status', ['requested', 'pending'])->count();
+        $collected = (clone $base)->where('status', 'collected')->count();
+        $onWay = (clone $base)->where('status', 'on_way_to_branch')->count();
+        $failed = (clone $base)->where('status', 'failed')->count();
 
         return [
-            ['key' => 'requested', 'count' => $new, 'label' => 'pickup requests waiting for a rider', 'color' => '#fa541c'],
-            ['key' => 'incoming', 'count' => $incoming, 'label' => 'pickups collected, on the way to the branch', 'color' => '#13c2c2'],
+            ['key' => 'requested', 'count' => $requested, 'label' => 'Requested Pickups', 'color' => '#1677ff'],
+            ['key' => 'collected', 'count' => $collected, 'label' => 'Collected Pickups', 'color' => '#52c41a'],
+            ['key' => 'on_way', 'count' => $onWay, 'label' => 'On Way to Branch', 'color' => '#fa8c16'],
+            ['key' => 'failed', 'count' => $failed, 'label' => 'Failed Pickups', 'color' => '#cf1322'],
         ];
+    }
+
+    private function merchantApplicationBadges(int $branchId): array
+    {
+        $count = Merchant::query()
+            ->whereIn('status', [
+                'onboarding',
+                'pending',
+                'pending_verification',
+                'under_review',
+                'more_info_required',
+            ])
+            ->when($branchId > 0, function ($q) use ($branchId) {
+                $family = $this->runs->branchFamily($branchId);
+                $q->where(function ($w) use ($family) {
+                    $w->whereIn('default_branch_id', $family)
+                        ->orWhereIn('suggested_branch_id', $family);
+                });
+            })
+            ->count();
+
+        if ($count <= 0) return [];
+        return [['key' => 'pending', 'count' => $count, 'label' => 'Pending Merchant Applications', 'color' => '#722ed1']];
     }
 
     /* ------------------------------ staff ------------------------------ */
@@ -168,6 +215,29 @@ class MenuBadgeService
     }
 
     /* ----------------------------- helpers ----------------------------- */
+
+    private function returnBadges(int $branchId): array
+    {
+        $count = Shipment::query()
+            ->when($branchId > 0, fn ($q) => $q->where(fn ($w) => $w->whereIn('current_branch_id', $this->runs->branchFamily($branchId))->orWhereIn('destination_branch_id', $this->runs->branchFamily($branchId))))
+            ->whereIn('status', [CourierStatus::RETURN_INITIATED, CourierStatus::RETURNED_TO_ORIGIN])
+            ->count();
+
+        if ($count <= 0) return [];
+        return [['key' => 'returns', 'count' => $count, 'label' => 'active returns', 'color' => '#d97706']];
+    }
+
+    private function cancellationBadges(int $branchId): array
+    {
+        $count = Shipment::query()
+            ->when($branchId > 0, fn ($q) => $q->where(fn ($w) => $w->whereIn('current_branch_id', $this->runs->branchFamily($branchId))->orWhereIn('destination_branch_id', $this->runs->branchFamily($branchId))))
+            ->where('status', CourierStatus::CANCELLED)
+            ->whereDate('created_at', '>=', now()->subDays(2))
+            ->count();
+
+        if ($count <= 0) return [];
+        return [['key' => 'cancelled', 'count' => $count, 'label' => 'recent cancellations', 'color' => '#64748b']];
+    }
 
     private function isHq(User $user): bool
     {

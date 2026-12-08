@@ -1237,6 +1237,17 @@ final class PickupRequestService
             $result->setRelation('pickupRequest', $completed);
         }
 
+        if ($result->shipment) {
+            try {
+                app(\Modules\Shipment\Services\ShipmentCallbackService::class)->pickupFailed($result->shipment, [
+                    'pickup_request_number' => $result->pickupRequest?->request_number,
+                    'reason' => $reason,
+                    'type' => $type,
+                ]);
+            } catch (\Throwable) {
+            }
+        }
+
         return $result;
     }
 
@@ -1829,7 +1840,7 @@ final class PickupRequestService
         User $user,
         string $reason
     ): PickupRequest {
-        return DB::transaction(
+        $fresh = DB::transaction(
             function () use (
                 $pickup,
                 $user,
@@ -1866,6 +1877,31 @@ final class PickupRequestService
                 $pickup->failed_reason = $reason;
                 $pickup->save();
 
+                $shipments = $pickup
+                    ->activeShipments()
+                    ->lockForUpdate()
+                    ->get();
+
+                foreach ($shipments as $shipment) {
+                    if (
+                        $shipment && in_array(
+                            $shipment->status,
+                            [
+                                CourierStatus::AWAITING_PICKUP,
+                                CourierStatus::PICKUP_ASSIGNED,
+                            ],
+                            true
+                        )
+                    ) {
+                        $this->changeShipmentStatus(
+                            shipment: $shipment,
+                            status: CourierStatus::AWAITING_PICKUP,
+                            userId: $user->id,
+                            note: 'Pickup cancelled by rider. Shipment returned to awaiting pickup.'
+                        );
+                    }
+                }
+
                 $this->createPickupEvent(
                     pickup: $pickup,
                     type: 'cancelled',
@@ -1875,6 +1911,292 @@ final class PickupRequestService
                 return $this->get($pickup);
             }
         );
+
+        try {
+            app(\Modules\Pickup\Services\PickupRunService::class)->syncFromPickupRequest($fresh);
+        } catch (\Throwable) {
+        }
+
+        $this->callbacks->pickupFailed($fresh, $reason);
+
+        return $fresh;
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Detach an uncollected / missing shipment from an active pickup
+    |--------------------------------------------------------------------------
+    */
+
+    public function detachUncollectedShipment(
+        PickupRequest $pickup,
+        Shipment $shipment,
+        User $actor,
+        string $reason = 'Not ready / missing at pickup'
+    ): PickupRequest {
+        $transitionedToCollected = false;
+        $transitionedToTerminal = null;
+
+        $fresh = DB::transaction(
+            function () use (
+                $pickup,
+                $shipment,
+                $actor,
+                $reason,
+                &$transitionedToCollected,
+                &$transitionedToTerminal
+            ): PickupRequest {
+                $pickup = PickupRequest::query()
+                    ->lockForUpdate()
+                    ->findOrFail($pickup->id);
+
+                if (
+                    ! in_array(
+                        $pickup->status,
+                        PickupStatus::active(),
+                        true
+                    )
+                ) {
+                    throw ValidationException::withMessages([
+                        'status' => [
+                            'Cannot detach shipment from a closed pickup.',
+                        ],
+                    ]);
+                }
+
+                $item = PickupRequestShipment::query()
+                    ->where('pickup_request_id', $pickup->id)
+                    ->where('shipment_id', $shipment->id)
+                    ->whereNull('removed_at')
+                    ->lockForUpdate()
+                    ->first();
+
+                if (! $item) {
+                    throw ValidationException::withMessages([
+                        'shipment' => [
+                            'Shipment is not attached to this pickup request.',
+                        ],
+                    ]);
+                }
+
+                $shipment = Shipment::query()
+                    ->lockForUpdate()
+                    ->findOrFail($shipment->id);
+
+                if (
+                    ! in_array(
+                        $shipment->status,
+                        [
+                            CourierStatus::AWAITING_PICKUP,
+                            CourierStatus::PICKUP_ASSIGNED,
+                        ],
+                        true
+                    )
+                ) {
+                    throw ValidationException::withMessages([
+                        'shipment' => [
+                            'Only uncollected shipments (awaiting pickup / pickup assigned) can be detached.',
+                        ],
+                    ]);
+                }
+
+                $item->removed_at = now();
+                $item->removed_by = $actor->id;
+                $item->status = 'removed';
+                $item->remarks = $reason;
+                $item->save();
+
+                $this->changeShipmentStatus(
+                    shipment: $shipment,
+                    status: CourierStatus::AWAITING_PICKUP,
+                    userId: $actor->id,
+                    note: "Detached from {$pickup->request_number}: {$reason}"
+                );
+
+                $remaining = $pickup->activeShipments()->get();
+                $pickup->parcel_quantity = $remaining->count();
+
+                if ($remaining->isEmpty()) {
+                    if (in_array($pickup->status, [PickupStatus::STARTED, PickupStatus::ARRIVED], true)) {
+                        $pickup->status = PickupStatus::FAILED;
+                        $pickup->failed_at = now();
+                        $pickup->failed_reason = $reason;
+                        $transitionedToTerminal = PickupStatus::FAILED;
+                    } else {
+                        $pickup->status = PickupStatus::CANCELLED;
+                        $pickup->cancelled_at = now();
+                        $pickup->remarks = $reason;
+                        $transitionedToTerminal = PickupStatus::CANCELLED;
+                    }
+                } else {
+                    $pending = $remaining->filter(
+                        static fn ($s): bool => $s && ! in_array(
+                            $s->status,
+                            [
+                                CourierStatus::PICKED_UP,
+                                CourierStatus::CANCELLED,
+                            ],
+                            true
+                        )
+                    );
+
+                    if (
+                        $pending->isEmpty()
+                        && in_array(
+                            $pickup->status,
+                            [
+                                PickupStatus::ASSIGNED,
+                                PickupStatus::ACCEPTED,
+                                PickupStatus::STARTED,
+                                PickupStatus::ARRIVED,
+                            ],
+                            true
+                        )
+                    ) {
+                        $pickup->status = PickupStatus::COLLECTED;
+                        $pickup->picked_up_at = $pickup->picked_up_at ?? now();
+                        $pickup->picked_up_by = $pickup->picked_up_by ?? $actor->id;
+                        $transitionedToCollected = true;
+                    }
+                }
+
+                $pickup->save();
+
+                $this->createPickupEvent(
+                    pickup: $pickup,
+                    type: 'shipment_detached',
+                    description: "Detached {$shipment->tracking_number}: {$reason}"
+                );
+
+                return $this->get($pickup);
+            }
+        );
+
+        try {
+            app(\Modules\Pickup\Services\PickupRunService::class)->syncFromPickupRequest($fresh);
+        } catch (\Throwable) {
+        }
+
+        $this->callbacks->shipmentDetached($fresh, $shipment->fresh(), $reason);
+
+        if ($transitionedToCollected) {
+            $this->callbacks->pickupCollected($fresh);
+        } elseif ($transitionedToTerminal === PickupStatus::CANCELLED) {
+            $this->callbacks->pickupCancelled($fresh, $reason);
+        } elseif ($transitionedToTerminal === PickupStatus::FAILED) {
+            $this->callbacks->pickupFailed($fresh, $reason);
+        }
+
+        return $fresh;
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Store / Gateway cancels a pickup request before collection
+    |--------------------------------------------------------------------------
+    */
+
+    public function cancelByStore(
+        PickupRequest $pickup,
+        string $reason = 'Cancelled by store.',
+        bool $cancelShipments = false
+    ): PickupRequest {
+        $fresh = DB::transaction(
+            function () use (
+                $pickup,
+                $reason,
+                $cancelShipments
+            ): PickupRequest {
+                $pickup = PickupRequest::query()
+                    ->lockForUpdate()
+                    ->findOrFail($pickup->id);
+
+                if (
+                    ! in_array(
+                        $pickup->status,
+                        PickupStatus::acceptingShipments(),
+                        true
+                    )
+                ) {
+                    throw ValidationException::withMessages([
+                        'status' => [
+                            "Pickup cannot be cancelled once it is {$pickup->status}.",
+                        ],
+                    ]);
+                }
+
+                $hasPickedUp = $pickup->activeShipments()
+                    ->where('shipments.status', CourierStatus::PICKED_UP)
+                    ->exists();
+
+                if ($hasPickedUp) {
+                    throw ValidationException::withMessages([
+                        'status' => [
+                            'Pickup cannot be cancelled because one or more shipments have already been collected.',
+                        ],
+                    ]);
+                }
+
+                $pickup->status = PickupStatus::CANCELLED;
+                $pickup->cancelled_at = now();
+                $pickup->remarks = $reason;
+                $pickup->parcel_quantity = 0;
+                $pickup->save();
+
+                $pivots = PickupRequestShipment::query()
+                    ->where('pickup_request_id', $pickup->id)
+                    ->whereNull('removed_at')
+                    ->lockForUpdate()
+                    ->get();
+
+                foreach ($pivots as $pivot) {
+                    $pivot->removed_at = now();
+                    $pivot->status = $cancelShipments ? 'cancelled' : 'removed';
+                    $pivot->remarks = $reason;
+                    $pivot->save();
+
+                    $shipment = Shipment::query()->lockForUpdate()->find($pivot->shipment_id);
+                    if (! $shipment) {
+                        continue;
+                    }
+
+                    if ($cancelShipments) {
+                        if (in_array($shipment->status, [CourierStatus::BOOKED, CourierStatus::AWAITING_PICKUP, CourierStatus::PICKUP_ASSIGNED], true)) {
+                            $this->changeShipmentStatus(
+                                shipment: $shipment,
+                                status: CourierStatus::CANCELLED,
+                                userId: null,
+                                note: "Shipment cancelled with pickup {$pickup->request_number}: {$reason}"
+                            );
+                        }
+                    } elseif ($shipment->status === CourierStatus::PICKUP_ASSIGNED) {
+                        $this->changeShipmentStatus(
+                            shipment: $shipment,
+                            status: CourierStatus::AWAITING_PICKUP,
+                            userId: null,
+                            note: "Pickup {$pickup->request_number} cancelled by store; shipment returned to awaiting pickup."
+                        );
+                    }
+                }
+
+                $this->createPickupEvent(
+                    pickup: $pickup,
+                    type: 'cancelled',
+                    description: 'Pickup cancelled by store: ' . $reason
+                );
+
+                return $this->get($pickup);
+            }
+        );
+
+        try {
+            app(\Modules\Pickup\Services\PickupRunService::class)->syncFromPickupRequest($fresh);
+        } catch (\Throwable) {
+        }
+
+        $this->callbacks->pickupCancelled($fresh, $reason);
+
+        return $fresh;
     }
 
     /*
@@ -1915,6 +2237,29 @@ final class PickupRequestService
                     ]);
                 }
 
+                $uncollectedCount = $pickup
+                    ->activeShipments()
+                    ->get()
+                    ->filter(
+                        static fn ($s): bool => $s && ! in_array(
+                            $s->status,
+                            [
+                                CourierStatus::PICKED_UP,
+                                CourierStatus::CANCELLED,
+                            ],
+                            true
+                        )
+                    )
+                    ->count();
+
+                if ($uncollectedCount > 0) {
+                    throw ValidationException::withMessages([
+                        'status' => [
+                            "{$uncollectedCount} shipment(s) are still pending collection before starting transit.",
+                        ],
+                    ]);
+                }
+
                 $pickup->status = PickupStatus::ON_WAY_TO_BRANCH;
                 $pickup->save();
 
@@ -1944,7 +2289,7 @@ final class PickupRequestService
         User $user,
         string $reason
     ): PickupRequest {
-        return DB::transaction(
+        $fresh = DB::transaction(
             function () use (
                 $pickup,
                 $user,
@@ -2016,6 +2361,15 @@ final class PickupRequestService
                 return $this->get($pickup);
             }
         );
+
+        $this->callbacks->pickupFailed($fresh, $reason);
+
+        try {
+            app(\Modules\Pickup\Services\PickupRunService::class)->syncFromPickupRequest($fresh);
+        } catch (\Throwable) {
+        }
+
+        return $fresh;
     }
 
     /*

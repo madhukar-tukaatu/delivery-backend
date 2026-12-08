@@ -4,6 +4,7 @@ namespace Modules\Pickup\Models;
 
 use App\Models\User;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
 use Modules\Branch\Models\Branch;
 
 /**
@@ -12,6 +13,8 @@ use Modules\Branch\Models\Branch;
  */
 class PickupRun extends Model
 {
+    use SoftDeletes;
+
     public const STATUS_OPEN = 'open';
     public const STATUS_ASSIGNED = 'assigned';
     public const STATUS_IN_PROGRESS = 'in_progress';

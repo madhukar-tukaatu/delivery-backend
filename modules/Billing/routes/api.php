@@ -59,6 +59,15 @@ Route::prefix('v1/admin')
             Route::get('invoices/{invoice}', [InvoiceController::class, 'show'])
                 ->whereNumber('invoice')
                 ->name('invoices.show');
+            Route::put('invoices/{invoice}', [InvoiceController::class, 'update'])
+                ->whereNumber('invoice')
+                ->name('invoices.update');
+            Route::get('invoices/{invoice}/delete-impact', [InvoiceController::class, 'deleteImpact'])
+                ->whereNumber('invoice')
+                ->name('invoices.delete_impact.delete');
+            Route::delete('invoices/{invoice}', [InvoiceController::class, 'destroy'])
+                ->whereNumber('invoice')
+                ->name('invoices.destroy');
             Route::post('invoices/{invoice}/confirm-hamropay', [InvoiceController::class, 'confirmHamroPay'])
                 ->name('invoices.confirm-hamropay');
 
@@ -75,6 +84,15 @@ Route::prefix('v1/admin')
             Route::get('marketplace-bills/{bill}', [MarketplaceBillController::class, 'show'])
                 ->whereNumber('bill')
                 ->name('marketplace-bills.show');
+            Route::put('marketplace-bills/{bill}', [MarketplaceBillController::class, 'update'])
+                ->whereNumber('bill')
+                ->name('marketplace-bills.update');
+            Route::get('marketplace-bills/{bill}/delete-impact', [MarketplaceBillController::class, 'deleteImpact'])
+                ->whereNumber('bill')
+                ->name('marketplace-bills.delete_impact.delete');
+            Route::delete('marketplace-bills/{bill}', [MarketplaceBillController::class, 'destroy'])
+                ->whereNumber('bill')
+                ->name('marketplace-bills.destroy');
             Route::post('marketplace-bills/{bill}/send', [MarketplaceBillController::class, 'send'])
                 ->whereNumber('bill')
                 ->name('marketplace-bills.send');
@@ -186,6 +204,15 @@ Route::prefix('v1/admin')
             Route::get('inter-branch-settlements/{statement}', [InterBranchStatementController::class, 'show'])
                 ->whereNumber('statement')
                 ->name('inter-branch-settlements.show');
+            Route::put('inter-branch-settlements/{statement}', [InterBranchStatementController::class, 'update'])
+                ->whereNumber('statement')
+                ->name('inter-branch-settlements.update');
+            Route::get('inter-branch-settlements/{statement}/delete-impact', [InterBranchStatementController::class, 'deleteImpact'])
+                ->whereNumber('statement')
+                ->name('inter-branch-settlements.delete_impact.delete');
+            Route::delete('inter-branch-settlements/{statement}', [InterBranchStatementController::class, 'destroy'])
+                ->whereNumber('statement')
+                ->name('inter-branch-settlements.destroy');
             Route::post('inter-branch-settlements/{statement}/issue', [InterBranchStatementController::class, 'issue'])
                 ->name('inter-branch-settlements.issue');
             Route::post('inter-branch-settlements/{statement}/pay-hamropay', [InterBranchStatementController::class, 'payHamroPay'])

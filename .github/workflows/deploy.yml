@@ -5,6 +5,10 @@ on:
     branches:
       - main
 
+concurrency:
+  group: deploy-backend-live
+  cancel-in-progress: false
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
@@ -50,6 +54,9 @@ jobs:
 
             echo "Starting backend containers..."
             docker compose --env-file .env.production up -d backend-app backend-nginx backend-queue backend-scheduler backend-reverb
+
+            echo "Recreating backend-nginx against current backend-app..."
+            docker compose --env-file .env.production up -d --no-deps --force-recreate backend-nginx
 
             echo "Running migrations..."
             docker compose --env-file .env.production exec -T backend-app php artisan migrate --force

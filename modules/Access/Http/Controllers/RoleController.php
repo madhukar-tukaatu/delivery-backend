@@ -15,12 +15,22 @@ class RoleController extends Controller
      */
     public function index(Request $request)
     {
+        $perPage = max(1, min(200, $request->integer('per_page', 15)));
+        $search = trim((string) ($request->input('q') ?? $request->input('search', '')));
+
         $roles = Role::query()
             ->with([
                 'permissions:id,name,group,label,description',
             ])
+            ->when($search !== '', function ($query) use ($search) {
+                $query->where(function ($subQuery) use ($search) {
+                    $subQuery->where('name', 'like', "%{$search}%")
+                        ->orWhere('label', 'like', "%{$search}%")
+                        ->orWhere('description', 'like', "%{$search}%");
+                });
+            })
             ->orderBy('name')
-            ->get();
+            ->paginate($perPage);
 
         return ApiResponse::success($roles);
     }
@@ -167,6 +177,18 @@ class RoleController extends Controller
             $role->syncPermissions(
                 $data['permissions'] ?? []
             );
+
+            try {
+                $userIds = $role->users()->pluck('id');
+                foreach ($userIds as $uid) {
+                    event(new \App\Events\UserAccessUpdated(
+                        (int) $uid,
+                        'permissions_updated',
+                        "Permissions for role '{$role->label}' were updated by an administrator."
+                    ));
+                }
+            } catch (\Throwable) {
+            }
         }
 
         return ApiResponse::success(

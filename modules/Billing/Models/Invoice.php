@@ -3,6 +3,7 @@
 namespace Modules\Billing\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Modules\Merchant\Models\Merchant;
@@ -10,6 +11,8 @@ use Modules\Shipment\Models\Shipment;
 
 class Invoice extends Model
 {
+    use SoftDeletes;
+
     protected $guarded = [];
 
     protected $casts = [

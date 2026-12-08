@@ -3,10 +3,13 @@
 namespace Modules\Billing\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
 use Modules\Branch\Models\Branch;
 
 class InterBranchStatement extends Model
 {
+    use SoftDeletes;
+
     protected $guarded = [];
 
     protected $casts = [

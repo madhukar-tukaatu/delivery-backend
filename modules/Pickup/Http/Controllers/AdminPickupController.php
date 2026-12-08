@@ -12,6 +12,8 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Modules\Pickup\Models\PickupRequest;
+use Modules\Pickup\Models\PickupRun;
+use Modules\Pickup\Models\PickupRunItem;
 use Modules\Pickup\Services\PickupCallbackService;
 use Modules\Pickup\Services\PickupRequestService;
 use Modules\Shipment\Models\Shipment;
@@ -852,6 +854,43 @@ final class AdminPickupController extends Controller
 
     /*
     |--------------------------------------------------------------------------
+    | DETACH UNCOLLECTED SHIPMENT
+    |--------------------------------------------------------------------------
+    */
+
+    public function detachShipment(
+        Request $request,
+        PickupRequest $pickup,
+        int $shipment
+    ): JsonResponse {
+        $this->authorizePickup($request, $pickup);
+
+        $validated = $request->validate([
+            'reason' => ['nullable', 'string', 'max:1000'],
+        ]);
+
+        $shipmentModel = Shipment::query()->whereKey($shipment)->first();
+        if (! $shipmentModel) {
+            return ApiResponse::error('Shipment not found.', 404);
+        }
+
+        $updatedPickup = $this->pickupRequestService->detachUncollectedShipment(
+            pickup: $pickup,
+            shipment: $shipmentModel,
+            actor: $request->user(),
+            reason: trim((string) ($validated['reason'] ?? '')) ?: 'Detached by branch manager (not collected)'
+        );
+
+        $this->pickupRequestService->attachCustody($updatedPickup);
+
+        return ApiResponse::success(
+            ['pickup' => $updatedPickup],
+            'Uncollected shipment detached from pickup.'
+        );
+    }
+
+    /*
+    |--------------------------------------------------------------------------
     | RESEND CALLBACK
     |--------------------------------------------------------------------------
     |
@@ -1229,5 +1268,118 @@ final class AdminPickupController extends Controller
         }
 
         return (int) $pickup->pickup_branch_id;
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | UPDATE / DELETE IMPACT / DESTROY
+    |--------------------------------------------------------------------------
+    */
+
+    public function update(Request $request, PickupRequest $pickup): JsonResponse
+    {
+        $user = $request->user();
+        if (! $this->isHqOrAdmin($user)) {
+            $branchId = $this->userBranchId($user);
+            if (! $branchId || $this->pickupBranchId($pickup) !== $branchId) {
+                return ApiResponse::error('Forbidden for this branch pickup.', 403);
+            }
+        }
+
+        $data = $request->validate([
+            'pickup_name' => ['nullable', 'string', 'max:150'],
+            'pickup_phone' => ['nullable', 'string', 'max:40'],
+            'pickup_address' => ['nullable', 'string', 'max:500'],
+            'pickup_area' => ['nullable', 'string', 'max:120'],
+            'pickup_city' => ['nullable', 'string', 'max:120'],
+            'notes' => ['nullable', 'string', 'max:1000'],
+            'parcel_quantity' => ['nullable', 'integer', 'min:1', 'max:1000'],
+        ]);
+
+        $pickup->update(array_filter($data, fn ($v) => $v !== null));
+
+        return ApiResponse::success(
+            $pickup->fresh(['merchant', 'pickupLocation', 'assignedStaff', 'shipments']),
+            'Pickup request updated.'
+        );
+    }
+
+    public function deleteImpact(Request $request, PickupRequest $pickup): JsonResponse
+    {
+        $user = $request->user();
+        if (! $this->isHqOrAdmin($user)) {
+            $branchId = $this->userBranchId($user);
+            if (! $branchId || $this->pickupBranchId($pickup) !== $branchId) {
+                return ApiResponse::error('Forbidden for this branch pickup.', 403);
+            }
+        }
+
+        $shipmentsCount = $pickup->shipments()->count();
+        $run = $pickup->pickup_run_id ? PickupRun::query()->find($pickup->pickup_run_id) : null;
+
+        $blocking = [];
+        $warnings = [];
+
+        if (in_array((string) $pickup->status, ['picked_up', 'received', 'completed'], true)) {
+            $blocking[] = "Pickup {$pickup->request_number} is already {$pickup->status}.";
+        }
+        if ($run && in_array((string) $run->status, ['in_progress', 'closed'], true)) {
+            $blocking[] = "Pickup Run {$run->run_number} is {$run->status}.";
+        } elseif ($run) {
+            $warnings[] = "Pickup will be removed from Pickup Run {$run->run_number} and run counts recalculated.";
+        }
+        if ($shipmentsCount > 0) {
+            $warnings[] = "{$shipmentsCount} linked shipment(s) will be detached from this pickup request (shipments themselves are preserved).";
+        }
+
+        return ApiResponse::success([
+            'can_delete' => empty($blocking),
+            'requires_force' => ! empty($blocking),
+            'blocking_reasons' => $blocking,
+            'warnings' => $warnings,
+            'impact' => [
+                'shipments_count' => $shipmentsCount,
+                'pickup_run' => $run ? ['id' => $run->id, 'run_number' => $run->run_number, 'status' => $run->status] : null,
+            ],
+        ]);
+    }
+
+    public function destroy(Request $request, PickupRequest $pickup): JsonResponse
+    {
+        $user = $request->user();
+        if (! $this->isHqOrAdmin($user)) {
+            $branchId = $this->userBranchId($user);
+            if (! $branchId || $this->pickupBranchId($pickup) !== $branchId) {
+                return ApiResponse::error('Forbidden for this branch pickup.', 403);
+            }
+        }
+
+        $force = $request->boolean('force', false);
+        if (in_array((string) $pickup->status, ['picked_up', 'received', 'completed'], true) && ! ($force && $user->isSuperAdmin())) {
+            return ApiResponse::error("Cannot delete pickup in status {$pickup->status} without Super Admin force delete.", 422);
+        }
+
+        DB::transaction(function () use ($pickup): void {
+            if (\Illuminate\Support\Facades\Schema::hasTable('pickup_request_shipments')) {
+                DB::table('pickup_request_shipments')->where('pickup_request_id', $pickup->id)->delete();
+            }
+
+            if ($pickup->pickup_run_id) {
+                $runId = (int) $pickup->pickup_run_id;
+                PickupRunItem::query()->where('pickup_request_id', $pickup->id)->delete();
+                if ($run = PickupRun::query()->find($runId)) {
+                    $active = $run->items()->where('status', '!=', PickupRunItem::STATUS_REMOVED)->get();
+                    $run->update([
+                        'expected_count' => $active->count(),
+                        'picked_up_count' => $active->where('status', PickupRunItem::STATUS_PICKED_UP)->count(),
+                        'failed_count' => $active->where('status', PickupRunItem::STATUS_FAILED)->count(),
+                    ]);
+                }
+            }
+
+            $pickup->delete();
+        });
+
+        return ApiResponse::success(null, 'Pickup request deleted.');
     }
 }

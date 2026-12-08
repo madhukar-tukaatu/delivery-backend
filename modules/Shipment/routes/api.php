@@ -8,6 +8,7 @@ use Modules\Shipment\Http\Controllers\Api\AdminShipmentTaskController;
 use Modules\Shipment\Http\Controllers\Api\MerchantShipmentController;
 use Modules\Shipment\Http\Controllers\GatewayShipmentController;
 use Modules\Shipment\Http\Controllers\ShipmentController;
+use Modules\Shipment\Http\Controllers\ReturnRunController;
 use Modules\Shipment\Http\Controllers\StaffDeliveryLifecycleController;
 use Modules\Shipment\Http\Controllers\TransferController;
 
@@ -101,6 +102,9 @@ Route::prefix('v1/admin')
 
             Route::post('transfers/reconcile', [TransferController::class, 'reconcile'])
                 ->name('transfers.reconcile');
+
+            Route::post('transfers/assign-route', [TransferController::class, 'assignRoute'])
+                ->name('transfers.assign-route');
 
             Route::post('transfers/dispatch', [TransferController::class, 'dispatch'])
                 ->name('transfers.dispatch');
@@ -208,6 +212,22 @@ Route::prefix('v1/admin')
                 ]
             )->name('shipments.update');
 
+            Route::get(
+                'shipments/{shipment}/delete-impact',
+                [
+                    ShipmentController::class,
+                    'deleteImpact',
+                ]
+            )->name('shipments.delete_impact.delete');
+
+            Route::delete(
+                'shipments/{shipment}',
+                [
+                    ShipmentController::class,
+                    'destroy',
+                ]
+            )->name('shipments.destroy');
+
             Route::post(
                 'shipments/{shipment}/status',
                 [
@@ -264,6 +284,14 @@ Route::prefix('v1/admin')
                     'updateDeliveryLocation',
                 ]
             )->name('shipments.delivery-location');
+
+            Route::post(
+                'shipments/{shipment}/reconcile',
+                [
+                    ShipmentController::class,
+                    'reconcile',
+                ]
+            )->name('shipments.reconcile');
 
             /*
             |--------------------------------------------------------------------------
@@ -325,6 +353,24 @@ Route::prefix('v1/admin')
                 ]
             )->name('notifications.read-all');
         });
+
+        /*
+        |--------------------------------------------------------------------------
+        | Return Runs (RR) — bulk RTO handover runs
+        |--------------------------------------------------------------------------
+        */
+        Route::get('return-runs', [ReturnRunController::class, 'index'])->name('return-runs.index');
+        Route::get('return-runs/ready', [ReturnRunController::class, 'ready'])->name('return-runs.ready');
+        Route::get('return-runs/riders', [ReturnRunController::class, 'riders'])->name('return-runs.riders');
+        Route::post('return-runs', [ReturnRunController::class, 'store'])->name('return-runs.store');
+        Route::get('return-runs/{run}', [ReturnRunController::class, 'show'])->name('return-runs.show');
+        Route::post('return-runs/{run}/assign-rider', [ReturnRunController::class, 'assignRider'])->name('return-runs.assign-rider');
+        Route::post('return-runs/{run}/start', [ReturnRunController::class, 'start'])->name('return-runs.start');
+        Route::post('return-runs/{run}/items/{item}/mark-returned', [ReturnRunController::class, 'markReturned'])->name('return-runs.items.returned');
+        Route::post('return-runs/{run}/items/{item}/mark-failed', [ReturnRunController::class, 'markFailed'])->name('return-runs.items.failed');
+        Route::post('return-runs/{run}/complete-all', [ReturnRunController::class, 'completeAll'])->name('return-runs.complete-all');
+        Route::post('return-runs/{run}/close', [ReturnRunController::class, 'close'])->name('return-runs.close');
+        Route::post('shipments/{shipment}/reopen-pickup', [ShipmentController::class, 'reopenForPickup'])->name('shipments.reopen-pickup');
     });
 
 /*

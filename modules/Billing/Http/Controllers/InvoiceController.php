@@ -883,4 +883,78 @@ class InvoiceController extends Controller
             'provider' => $session,
         ], 'HamroPay session created — merchant pays branch for delivery charges.');
     }
+
+    public function update(Request $request, Invoice $invoice)
+    {
+        $this->authorizeInvoice($request, $invoice);
+
+        $data = $request->validate([
+            'notes' => ['nullable', 'string', 'max:1000'],
+            'invoice_date' => ['nullable', 'date'],
+        ]);
+
+        $invoice->update(array_filter($data, fn ($v) => $v !== null));
+
+        return ApiResponse::success($invoice->fresh(['merchant', 'shipment', 'items']), 'Invoice updated.');
+    }
+
+    public function deleteImpact(Request $request, Invoice $invoice)
+    {
+        $this->authorizeInvoice($request, $invoice);
+
+        $paidAmount = (float) ($invoice->paid_amount ?? 0);
+        $isPaid = $invoice->status === 'paid' || $paidAmount > 0;
+        $bill = $invoice->marketplace_bill_id ? \Modules\Billing\Models\MarketplaceBill::query()->find($invoice->marketplace_bill_id) : null;
+
+        $blocking = [];
+        $warnings = [];
+
+        if ($isPaid) {
+            $blocking[] = "Invoice {$invoice->invoice_number} has recorded payments (Rs {$paidAmount}). Reverse payment first or use Force Delete.";
+        }
+        if ($bill) {
+            if (in_array((string) $bill->status, ['paid', 'partially_paid'], true)) {
+                $blocking[] = "Linked Marketplace Bill {$bill->bill_number} is {$bill->status}.";
+            } else {
+                $warnings[] = "Invoice will be detached from Marketplace Bill {$bill->bill_number} and bill total recalculated.";
+            }
+        }
+
+        return ApiResponse::success([
+            'can_delete' => empty($blocking),
+            'requires_force' => ! empty($blocking),
+            'blocking_reasons' => $blocking,
+            'warnings' => $warnings,
+            'impact' => [
+                'paid_amount' => $paidAmount,
+                'marketplace_bill' => $bill ? ['id' => $bill->id, 'bill_number' => $bill->bill_number, 'status' => $bill->status] : null,
+            ],
+        ]);
+    }
+
+    public function destroy(Request $request, Invoice $invoice)
+    {
+        $this->authorizeInvoice($request, $invoice);
+
+        $user = $request->user();
+        $force = $request->boolean('force', false);
+        $isPaid = $invoice->status === 'paid' || (float) ($invoice->paid_amount ?? 0) > 0;
+
+        if ($isPaid && ! ($force && $user->isSuperAdmin())) {
+            return ApiResponse::error("Cannot delete paid invoice {$invoice->invoice_number} without Super Admin force delete.", 422);
+        }
+
+        \Illuminate\Support\Facades\DB::transaction(function () use ($invoice): void {
+            $billId = $invoice->marketplace_bill_id ? (int) $invoice->marketplace_bill_id : null;
+            $invoice->update(['marketplace_bill_id' => null]);
+            $invoice->delete();
+
+            if ($billId && ($bill = \Modules\Billing\Models\MarketplaceBill::query()->find($billId))) {
+                $sum = (float) Invoice::query()->where('marketplace_bill_id', $bill->id)->sum('total_amount');
+                $bill->update(['total_amount' => round($sum, 2)]);
+            }
+        });
+
+        return ApiResponse::success(null, "Invoice {$invoice->invoice_number} deleted.");
+    }
 }

@@ -60,8 +60,9 @@ class DeliveryRunController extends Controller
         }
 
         $perPage = min(max((int) $request->input('per_page', 15), 1), 100);
-        $page = $q->orderByRaw("FIELD(status, 'completed', 'out_for_delivery', 'assigned', 'open', 'closed', 'cancelled')")
-            ->latest('id')->paginate($perPage);
+        $page = $q->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->paginate($perPage);
         $page->setCollection($page->getCollection()->map(fn (DeliveryRun $r) => $this->runs->summarize($r)));
 
         return ApiResponse::success($page);
@@ -263,10 +264,10 @@ class DeliveryRunController extends Controller
         $data = $request->validate([
             'cash_received' => ['nullable', 'numeric', 'min:0'],
             'deposit_cash' => ['nullable', 'boolean'],
-            'default_action' => ['nullable', 'in:reattempt,return'],
+            'default_action' => ['nullable', 'string', 'in:reattempt,return,cancel,retrying,return_to_store,full_cancel'],
             'items' => ['nullable', 'array'],
             'items.*.item_id' => ['required', 'integer'],
-            'items.*.action' => ['required', 'in:reattempt,return'],
+            'items.*.action' => ['required', 'string', 'in:reattempt,return,cancel,retrying,return_to_store,full_cancel'],
             'items.*.reason' => ['nullable', 'string', 'max:500'],
             'notes' => ['nullable', 'string', 'max:1000'],
         ]);
@@ -285,6 +286,66 @@ class DeliveryRunController extends Controller
         $run = $this->runs->cancel($run, $data['reason'] ?? null, $request->user());
 
         return ApiResponse::success($this->runs->summarize($run, true), "{$run->run_number} cancelled.");
+    }
+
+    public function update(Request $request, DeliveryRun $run)
+    {
+        $this->assertScope($run, $this->scope($request));
+        $data = $request->validate([
+            'vehicle_type' => ['nullable', 'string', 'max:40'],
+            'notes' => ['nullable', 'string', 'max:1000'],
+        ]);
+
+        $run->update(array_filter($data, fn ($v) => $v !== null));
+
+        return ApiResponse::success($this->runs->summarize($run->fresh(), true), "{$run->run_number} updated.");
+    }
+
+    public function deleteImpact(Request $request, DeliveryRun $run)
+    {
+        $this->assertScope($run, $this->scope($request));
+        $itemsCount = $run->items()->where('status', '!=', \Modules\Delivery\Models\DeliveryRunItem::STATUS_REMOVED)->count();
+        $blocking = [];
+        $warnings = [];
+
+        if (in_array((string) $run->status, ['out_for_delivery', 'closed'], true)) {
+            $blocking[] = "Delivery Run {$run->run_number} is {$run->status}.";
+        }
+        if ((float) ($run->cod_collected ?? 0) > 0) {
+            $blocking[] = "Delivery Run {$run->run_number} has Rs {$run->cod_collected} COD collected.";
+        }
+        if ($itemsCount > 0) {
+            $warnings[] = "{$itemsCount} parcel(s) will be released back to the delivery queue.";
+        }
+
+        return ApiResponse::success([
+            'can_delete' => empty($blocking),
+            'requires_force' => ! empty($blocking),
+            'blocking_reasons' => $blocking,
+            'warnings' => $warnings,
+            'impact' => [
+                'items_count' => $itemsCount,
+                'cod_collected' => (float) ($run->cod_collected ?? 0),
+            ],
+        ]);
+    }
+
+    public function destroy(Request $request, DeliveryRun $run)
+    {
+        $this->assertScope($run, $this->scope($request));
+        $user = $request->user();
+        $force = $request->boolean('force', false);
+
+        if ((in_array((string) $run->status, ['out_for_delivery', 'closed'], true) || (float) ($run->cod_collected ?? 0) > 0) && ! ($force && $user->isSuperAdmin())) {
+            return ApiResponse::error("Cannot delete {$run->run_number} without Super Admin force delete.", 422);
+        }
+
+        \Illuminate\Support\Facades\DB::transaction(function () use ($run): void {
+            $run->items()->delete();
+            $run->delete();
+        });
+
+        return ApiResponse::success(null, "{$run->run_number} deleted.");
     }
 
     /* ---------------------------- rider ---------------------------- */

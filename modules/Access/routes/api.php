@@ -4,6 +4,7 @@ use Illuminate\Support\Facades\Route;
 use Modules\Access\Http\Controllers\MenuController;
 use Modules\Access\Http\Controllers\RoleController;
 use Modules\Access\Http\Controllers\UserController;
+use Modules\Access\Http\Controllers\EditLockController;
 
 Route::prefix('v1/admin')
     ->name('admin.')
@@ -99,4 +100,7 @@ Route::prefix('v1/admin')
                     'destroy' => 'menus.destroy',
                 ]);
         });
+
+        Route::post('edit-locks/acquire', [EditLockController::class, 'acquire'])->name('edit-locks.acquire');
+        Route::post('edit-locks/release', [EditLockController::class, 'release'])->name('edit-locks.release');
     });

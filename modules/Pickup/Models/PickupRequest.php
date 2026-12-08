@@ -7,6 +7,7 @@ namespace Modules\Pickup\Models;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Modules\Branch\Models\Branch;
@@ -17,6 +18,8 @@ use Modules\Shipment\Models\Shipment;
 
 final class PickupRequest extends Model
 {
+    use SoftDeletes;
+
     protected $table = 'pickup_requests';
 
     protected $fillable = [
@@ -53,6 +56,13 @@ final class PickupRequest extends Model
         'parcel_quantity',
 
         'status',
+
+        'store_confirmed',
+        'store_confirmation_status',
+        'store_confirmed_at',
+        'store_confirmed_by_name',
+        'store_confirmed_shipments',
+        'store_confirmation_note',
 
         'remarks',
 
@@ -101,6 +111,10 @@ final class PickupRequest extends Model
         'failed_at' => 'datetime',
 
         'cancelled_at' => 'datetime',
+
+        'store_confirmed' => 'boolean',
+        'store_confirmed_at' => 'datetime',
+        'store_confirmed_shipments' => 'array',
 
         'parcel_quantity' => 'integer',
     ];

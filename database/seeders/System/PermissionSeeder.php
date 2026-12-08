@@ -153,6 +153,7 @@ class PermissionSeeder extends Seeder
                 'shipments.create'          => 'Shipments Create',
                 'shipments.edit'            => 'Shipments Edit',
                 'shipments.delete'          => 'Shipments Delete',
+                'shipments.force_delete'    => 'Shipments Force Delete',
                 'shipments.cancel'          => 'Shipments Cancel',
                 'shipments.status'          => 'Shipments Status',
                 'shipments.quote'           => 'Shipments Quote',
@@ -173,6 +174,8 @@ class PermissionSeeder extends Seeder
             'Pickups' => [
                 'pickups.view'      => 'Pickups View',
                 'pickups.create'    => 'Pickups Create',
+                'pickups.edit'      => 'Pickups Edit',
+                'pickups.delete'    => 'Pickups Delete',
                 'pickups.assign'    => 'Pickups Assign',
                 'pickups.assignable_staff' => 'Pickups Assignable Staff',
                 'pickups.status'    => 'Pickups Status',
@@ -186,16 +189,25 @@ class PermissionSeeder extends Seeder
                 'pickups.reschedule'=> 'Pickups Reschedule',
                 'pickups.receive'   => 'Pickups Receive',
                 'pickups.transfer'  => 'Pickups Transfer',
+                'pickup_runs.create' => 'Pickup Runs Create',
+                'pickup_runs.edit'   => 'Pickup Runs Edit',
+                'pickup_runs.delete' => 'Pickup Runs Delete',
             ],
 
             'Deliveries' => [
                 'deliveries.view'             => 'Deliveries View',
+                'deliveries.create'           => 'Deliveries Create',
+                'deliveries.edit'             => 'Deliveries Edit',
+                'deliveries.delete'           => 'Deliveries Delete',
                 'deliveries.assign'           => 'Deliveries Assign',
                 'deliveries.status'           => 'Deliveries Status',
                 'deliveries.accept'           => 'Deliveries Accept',
                 'deliveries.out_for_delivery' => 'Deliveries Out For Delivery',
                 'deliveries.delivered'        => 'Deliveries Delivered',
                 'deliveries.failed'           => 'Deliveries Failed',
+                'delivery_runs.create'        => 'Delivery Runs Create',
+                'delivery_runs.edit'          => 'Delivery Runs Edit',
+                'delivery_runs.delete'        => 'Delivery Runs Delete',
             ],
 
             'Dispatches' => [
@@ -278,20 +290,36 @@ class PermissionSeeder extends Seeder
             // Finance
             // ─────────────────────────────────────────────────────────────
             'Billing' => [
-                'invoices.view'   => 'Invoices View',
-                'invoices.create' => 'Invoices Create',
-                'receipts.view'   => 'Receipts View',
-                'receipts.create' => 'Receipts Create',
+                'invoices.view'              => 'Invoices View',
+                'invoices.create'            => 'Invoices Create',
+                'invoices.edit'              => 'Invoices Edit',
+                'invoices.delete'            => 'Invoices Delete',
+                'invoices.mark_paid'         => 'Invoices Mark Paid',
+                'marketplace_bills.view'     => 'Marketplace Bills View',
+                'marketplace_bills.create'   => 'Marketplace Bills Create',
+                'marketplace_bills.edit'     => 'Marketplace Bills Edit',
+                'marketplace_bills.delete'   => 'Marketplace Bills Delete',
+                'receipts.view'              => 'Receipts View',
+                'receipts.create'            => 'Receipts Create',
             ],
 
             'Settlements' => [
-                'settlements.view'   => 'Settlements View',
-                'settlements.create' => 'Settlements Create',
-                'settlements.pay'    => 'Settlements Pay',
+                'settlements.view'                  => 'Settlements View',
+                'settlements.create'                => 'Settlements Create',
+                'settlements.edit'                  => 'Settlements Edit',
+                'settlements.delete'                => 'Settlements Delete',
+                'settlements.pay'                   => 'Settlements Pay',
 
-                'merchant_settlements.view'   => 'Merchant Settlements View',
-                'merchant_settlements.create' => 'Merchant Settlements Create',
-                'merchant_settlements.pay'    => 'Merchant Settlements Pay',
+                'merchant_settlements.view'         => 'Merchant Settlements View',
+                'merchant_settlements.create'       => 'Merchant Settlements Create',
+                'merchant_settlements.edit'         => 'Merchant Settlements Edit',
+                'merchant_settlements.delete'       => 'Merchant Settlements Delete',
+                'merchant_settlements.pay'          => 'Merchant Settlements Pay',
+
+                'inter_branch_settlements.view'     => 'Inter-Branch Settlements View',
+                'inter_branch_settlements.create'   => 'Inter-Branch Settlements Create',
+                'inter_branch_settlements.edit'     => 'Inter-Branch Settlements Edit',
+                'inter_branch_settlements.delete'   => 'Inter-Branch Settlements Delete',
             ],
 
             'HQ Commissions' => [

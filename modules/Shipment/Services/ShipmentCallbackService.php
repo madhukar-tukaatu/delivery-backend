@@ -39,6 +39,8 @@ final class ShipmentCallbackService
         'delivery.delivered',
         'delivery.completed',
         'delivery.failed',
+        'delivery.reattempt_scheduled',
+        'delivery.return_initiated',
     ];
 
     public function sortedForDelivery(Shipment $shipment): void
@@ -94,6 +96,16 @@ final class ShipmentCallbackService
     public function deliveryFailed(Shipment $shipment, array $data = []): void
     {
         $this->dispatch($shipment, 'delivery.failed', $data);
+    }
+
+    public function pickupFailed(Shipment $shipment, array $data = []): void
+    {
+        $this->dispatch($shipment, 'shipment.pickup_failed', $data);
+    }
+
+    public function deliveryReattemptScheduled(Shipment $shipment, array $data = []): void
+    {
+        $this->dispatch($shipment, 'delivery.reattempt_scheduled', $data);
     }
 
     /**

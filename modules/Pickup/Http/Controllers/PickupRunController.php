@@ -124,6 +124,10 @@ class PickupRunController extends Controller
 
     public function store(Request $request)
     {
+        if ($request->has('vehicle_type') && ($request->input('vehicle_type') === '' || $request->input('vehicle_type') === null)) {
+            $request->merge(['vehicle_type' => null]);
+        }
+
         $data = $request->validate([
             'pickup_request_ids' => ['required', 'array', 'min:1', 'max:300'],
             'pickup_request_ids.*' => ['integer'],
@@ -202,6 +206,9 @@ class PickupRunController extends Controller
     public function assignRider(Request $request, PickupRun $run)
     {
         $this->assertScope($run, $this->scope($request));
+        if ($request->has('vehicle_type') && ($request->input('vehicle_type') === '' || $request->input('vehicle_type') === null)) {
+            $request->merge(['vehicle_type' => null]);
+        }
         $data = $request->validate([
             'rider_user_id' => ['required', 'integer'],
             'vehicle_type' => ['nullable', 'string', Rule::in(PickupRun::VEHICLE_TYPES)],
@@ -228,6 +235,9 @@ class PickupRunController extends Controller
     public function dispatch(Request $request, PickupRun $run)
     {
         $this->assertScope($run, $this->scope($request));
+        if ($request->has('vehicle_type') && ($request->input('vehicle_type') === '' || $request->input('vehicle_type') === null)) {
+            $request->merge(['vehicle_type' => null]);
+        }
         $data = $request->validate([
             'rider_user_id' => ['nullable', 'integer'],
             'vehicle_type' => ['nullable', 'string', Rule::in(PickupRun::VEHICLE_TYPES)],
@@ -247,6 +257,11 @@ class PickupRunController extends Controller
         $this->assertScope($run, $this->scope($request));
         $data = $request->validate([
             'notes' => ['nullable', 'string', 'max:1000'],
+            'default_action' => ['nullable', 'string', 'in:reschedule,cancel'],
+            'items' => ['nullable', 'array'],
+            'items.*.item_id' => ['required', 'integer'],
+            'items.*.action' => ['required', 'string', 'in:reschedule,cancel'],
+            'items.*.reason' => ['nullable', 'string', 'max:500'],
         ]);
         $run = $this->runs->close($run, $data, $request->user());
 
@@ -260,6 +275,63 @@ class PickupRunController extends Controller
         $run = $this->runs->cancel($run, $data['reason'] ?? null, $request->user());
 
         return ApiResponse::success($this->runs->summarize($run, true), "{$run->run_number} cancelled.");
+    }
+
+    public function update(Request $request, PickupRun $run)
+    {
+        $this->assertScope($run, $this->scope($request));
+        $data = $request->validate([
+            'vehicle_type' => ['nullable', 'string', 'max:40'],
+            'notes' => ['nullable', 'string', 'max:1000'],
+        ]);
+
+        $run->update(array_filter($data, fn ($v) => $v !== null));
+
+        return ApiResponse::success($this->runs->summarize($run->fresh(), true), "{$run->run_number} updated.");
+    }
+
+    public function deleteImpact(Request $request, PickupRun $run)
+    {
+        $this->assertScope($run, $this->scope($request));
+        $itemsCount = $run->items()->where('status', '!=', \Modules\Pickup\Models\PickupRunItem::STATUS_REMOVED)->count();
+        $blocking = [];
+        $warnings = [];
+
+        if (in_array((string) $run->status, ['in_progress', 'closed'], true)) {
+            $blocking[] = "Pickup Run {$run->run_number} is {$run->status}.";
+        }
+        if ($itemsCount > 0) {
+            $warnings[] = "{$itemsCount} pickup stop(s) will be released back to the unassigned pickup queue.";
+        }
+
+        return ApiResponse::success([
+            'can_delete' => empty($blocking),
+            'requires_force' => ! empty($blocking),
+            'blocking_reasons' => $blocking,
+            'warnings' => $warnings,
+            'impact' => ['items_count' => $itemsCount],
+        ]);
+    }
+
+    public function destroy(Request $request, PickupRun $run)
+    {
+        $this->assertScope($run, $this->scope($request));
+        $user = $request->user();
+        $force = $request->boolean('force', false);
+
+        if (in_array((string) $run->status, ['in_progress', 'closed'], true) && ! ($force && $user->isSuperAdmin())) {
+            return ApiResponse::error("Cannot delete {$run->status} pickup run without Super Admin force delete.", 422);
+        }
+
+        \Illuminate\Support\Facades\DB::transaction(function () use ($run): void {
+            \Modules\Pickup\Models\PickupRequest::query()
+                ->where('pickup_run_id', $run->id)
+                ->update(['pickup_run_id' => null]);
+            $run->items()->delete();
+            $run->delete();
+        });
+
+        return ApiResponse::success(null, "{$run->run_number} deleted.");
     }
 
     /** POST admin/pickups/runs/{run}/receive-shipment : receive a single shipment within the run */

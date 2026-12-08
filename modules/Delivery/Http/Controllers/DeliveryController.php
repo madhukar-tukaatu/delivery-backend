@@ -7,6 +7,7 @@ use App\Models\User;
 use App\Support\ApiResponse;
 use App\Support\CourierStatus;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 use Modules\Delivery\Models\DeliveryAssignment;
 use Modules\Delivery\Models\DeliveryRun;
 use Modules\Delivery\Services\DeliveryRunService;
@@ -35,9 +36,10 @@ class DeliveryController extends Controller
             ->with([
                 'shipment.merchant:id,name,code,phone,external_store_id,marketplace_id',
                 'shipment.merchant.marketplace:id,name,code',
-                'shipment.originBranch',
-                'shipment.destinationBranch',
-                'rider',
+                'shipment.originBranch:id,name,code',
+                'shipment.destinationBranch:id,name,code',
+                'shipment.nextHopBranch:id,name,code',
+                'rider:id,name,phone,email',
             ]);
 
         $this->applyScope($query, $request);
@@ -68,6 +70,13 @@ class DeliveryController extends Controller
             ->groupBy('status')
             ->pluck('total', 'status')
             ->map(fn ($v) => (int) $v);
+
+        // Adjust failed count so it only counts unresolved failed parcels
+        $failedCount = (clone $base)->where('status', 'failed')
+            ->whereHas('shipment', function ($sq) {
+                $sq->whereNotIn('status', [CourierStatus::SORTED_FOR_DELIVERY, CourierStatus::RETURN_INITIATED, CourierStatus::CANCELLED, CourierStatus::DELIVERED]);
+            })->count();
+        $byStatus['failed'] = $failedCount;
 
         // "Ready to assign" = pending and not on an active DR; "planned" =
         // pending but already on a DR (rider set on the run, not dispatched yet).
@@ -241,8 +250,8 @@ class DeliveryController extends Controller
             $e->selectRaw('1')->from('delivery_run_items as ri')
                 ->join('delivery_runs as r', 'r.id', '=', 'ri.delivery_run_id')
                 ->whereColumn('ri.shipment_id', 'delivery_assignments.shipment_id')
-                ->where('ri.status', '!=', 'removed')
-                ->whereIn('r.status', DeliveryRun::ACTIVE_STATUSES);
+                ->whereIn('ri.status', ['queued', 'bagged', 'out_for_delivery'])
+                ->whereIn('r.status', ['open', 'assigned', 'out_for_delivery']);
         };
     }
 
@@ -267,7 +276,16 @@ class DeliveryController extends Controller
 
         $query->where(function ($w) use ($plain, $ready, $planned, $onRun) {
             if ($plain) {
-                $w->orWhereIn('status', $plain);
+                if (in_array('failed', $plain, true) && count($plain) === 1) {
+                    $w->orWhere(function ($f) {
+                        $f->where('status', 'failed')
+                            ->whereHas('shipment', function ($sq) {
+                                $sq->whereNotIn('status', [CourierStatus::SORTED_FOR_DELIVERY, CourierStatus::RETURN_INITIATED, CourierStatus::CANCELLED, CourierStatus::DELIVERED]);
+                            });
+                    });
+                } else {
+                    $w->orWhereIn('status', $plain);
+                }
             }
             if ($ready && $planned) {
                 $w->orWhere('status', 'pending');
@@ -520,5 +538,177 @@ class DeliveryController extends Controller
             $this->service->failed($delivery, $request->user(), $data['reason']),
             'Delivery marked as failed.'
         );
+    }
+
+    private function resolveDelivery($delivery): DeliveryAssignment
+    {
+        if ($delivery instanceof DeliveryAssignment) {
+            return $delivery;
+        }
+
+        $found = DeliveryAssignment::query()->find($delivery);
+        if ($found) {
+            return $found;
+        }
+
+        $byShipment = DeliveryAssignment::query()->where('shipment_id', $delivery)->latest('id')->first();
+        if ($byShipment) {
+            return $byShipment;
+        }
+
+        throw new \Illuminate\Database\Eloquent\ModelNotFoundException("Delivery assignment not found for ID {$delivery}");
+    }
+
+    public function retry(Request $request, $delivery)
+    {
+        $assignment = $this->resolveDelivery($delivery);
+        $this->assertHandles($request, $assignment);
+        $shipment = $assignment->shipment;
+        if (! $shipment) {
+            throw ValidationException::withMessages(['delivery' => ['Shipment not found for this delivery.']]);
+        }
+
+        $force = $request->boolean('force');
+        $attempts = max(1, (int) $assignment->attempt_no, (int) $shipment->failed_attempts);
+        $maxAttempts = (int) ($shipment->max_delivery_attempts ?? 3);
+        $retriesLeft = max(0, $maxAttempts - $attempts);
+
+        if (! $force && $retriesLeft <= 0 && $shipment->retries_left <= 0) {
+            throw ValidationException::withMessages([
+                'retries' => ["Maximum delivery attempts reached ({$maxAttempts}). Return to store or pass force=true to override."],
+            ]);
+        }
+
+        $reason = $request->input('reason');
+        $this->runs->requeue($shipment, null, null, $request->user(), $reason);
+
+        return ApiResponse::success(
+            $assignment->fresh(['shipment']),
+            'Shipment queued for re-delivery attempt.'
+        );
+    }
+
+    public function returnToStore(Request $request, $delivery)
+    {
+        $assignment = $this->resolveDelivery($delivery);
+        $this->assertHandles($request, $assignment);
+        $shipment = $assignment->shipment;
+        if (! $shipment) {
+            throw ValidationException::withMessages(['delivery' => ['Shipment not found for this delivery.']]);
+        }
+
+        $reason = $request->input('reason', 'Return initiated by branch');
+        $this->runs->initiateReturn($shipment, null, null, $request->user(), $reason);
+
+        return ApiResponse::success(
+            $assignment->fresh(['shipment']),
+            'Return to store initiated.'
+        );
+    }
+
+    public function cancel(Request $request, $delivery)
+    {
+        $assignment = $this->resolveDelivery($delivery);
+        $this->assertHandles($request, $assignment);
+        $shipment = $assignment->shipment;
+        if (! $shipment) {
+            throw ValidationException::withMessages(['delivery' => ['Shipment not found for this delivery.']]);
+        }
+
+        $reason = $request->input('reason', 'Delivery cancelled by branch');
+        $this->runs->cancelFailedShipment($shipment, null, null, $request->user(), $reason);
+
+        return ApiResponse::success(
+            $assignment->fresh(['shipment']),
+            'Shipment cancelled.'
+        );
+    }
+
+    public function show(Request $request, $delivery)
+    {
+        $assignment = $this->resolveDelivery($delivery);
+        $this->assertHandles($request, $assignment);
+
+        $assignment->load([
+            'shipment.merchant:id,name,code,phone,external_store_id,marketplace_id',
+            'shipment.originBranch:id,name,code',
+            'shipment.destinationBranch:id,name,code',
+            'rider:id,name,phone,email',
+            'attempts',
+        ]);
+
+        return ApiResponse::success($assignment);
+    }
+
+    public function update(Request $request, $delivery)
+    {
+        $assignment = $this->resolveDelivery($delivery);
+        $this->assertHandles($request, $assignment);
+
+        $data = $request->validate([
+            'notes' => ['nullable', 'string', 'max:1000'],
+            'status' => ['nullable', 'string', 'in:pending,assigned,out_for_delivery,delivered,failed,cancelled'],
+        ]);
+
+        $assignment->update(array_filter($data, fn ($v) => $v !== null));
+
+        return ApiResponse::success($assignment->fresh(['shipment', 'rider']), 'Delivery assignment updated.');
+    }
+
+    public function deleteImpact(Request $request, $delivery)
+    {
+        $assignment = $this->resolveDelivery($delivery);
+        $this->assertHandles($request, $assignment);
+
+        $attemptsCount = $assignment->attempts()->count();
+        $runItemsCount = \Modules\Delivery\Models\DeliveryRunItem::query()
+            ->where('delivery_assignment_id', $assignment->id)
+            ->count();
+
+        $blocking = [];
+        $warnings = [];
+
+        if (in_array((string) $assignment->status, ['out_for_delivery', 'delivered'], true)) {
+            $blocking[] = "Delivery assignment #{$assignment->id} is {$assignment->status}.";
+        }
+        if ($attemptsCount > 0) {
+            $warnings[] = "{$attemptsCount} delivery attempt log(s) will be removed.";
+        }
+        if ($runItemsCount > 0) {
+            $warnings[] = "{$runItemsCount} delivery run item reference(s) will be unlinked.";
+        }
+
+        return ApiResponse::success([
+            'can_delete' => empty($blocking),
+            'requires_force' => ! empty($blocking),
+            'blocking_reasons' => $blocking,
+            'warnings' => $warnings,
+            'impact' => [
+                'attempts_count' => $attemptsCount,
+                'run_items_count' => $runItemsCount,
+            ],
+        ]);
+    }
+
+    public function destroy(Request $request, $delivery)
+    {
+        $assignment = $this->resolveDelivery($delivery);
+        $this->assertHandles($request, $assignment);
+
+        $user = $request->user();
+        $force = $request->boolean('force', false);
+        if (in_array((string) $assignment->status, ['out_for_delivery', 'delivered'], true) && ! ($force && $user->isSuperAdmin())) {
+            return ApiResponse::error("Cannot delete {$assignment->status} delivery without Super Admin force delete.", 422);
+        }
+
+        \Illuminate\Support\Facades\DB::transaction(function () use ($assignment): void {
+            \Modules\Delivery\Models\DeliveryRunItem::query()
+                ->where('delivery_assignment_id', $assignment->id)
+                ->update(['delivery_assignment_id' => null]);
+            $assignment->attempts()->delete();
+            $assignment->delete();
+        });
+
+        return ApiResponse::success(null, 'Delivery assignment deleted.');
     }
 }

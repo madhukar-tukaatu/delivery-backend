@@ -285,6 +285,14 @@ Route::prefix('v1/admin')
                 ]
             )->name('shipments.delivery-location');
 
+            Route::post(
+                'shipments/{shipment}/reconcile',
+                [
+                    ShipmentController::class,
+                    'reconcile',
+                ]
+            )->name('shipments.reconcile');
+
             /*
             |--------------------------------------------------------------------------
             | SHIPMENT TASKS

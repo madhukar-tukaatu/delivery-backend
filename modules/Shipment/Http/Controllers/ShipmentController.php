@@ -995,6 +995,7 @@ final class ShipmentController extends Controller
             'receiver_name'     => ['nullable', 'string', 'max:150'],
             'receiver_phone'    => ['nullable', 'string', 'max:50'],
             'receiver_email'    => ['nullable', 'email', 'max:150'],
+            'reassign_rider'    => ['nullable', 'boolean'],
         ]);
 
         $updated = $service->updateDeliveryLocation($shipment, $data, $request->user()?->id);
@@ -1012,6 +1013,31 @@ final class ShipmentController extends Controller
                 'currentSubBranch',
             ]),
             'Customer delivery location updated and delivery charge recalculated.'
+        );
+    }
+
+    public function reconcile(
+        Request $request,
+        Shipment $shipment,
+        ShipmentService $service
+    ) {
+        $this->authorizeShipment($request, $shipment);
+
+        $reconciled = $service->reconcileShipment($shipment, $request->user()?->id);
+
+        return ApiResponse::success(
+            $reconciled->fresh([
+                'merchant',
+                'items',
+                'trackingEvents',
+                'originBranch',
+                'originSubBranch',
+                'destinationBranch',
+                'destinationSubBranch',
+                'currentBranch',
+                'currentSubBranch',
+            ]),
+            'Shipment route, delivery charge, and POD total reconciled.'
         );
     }
 

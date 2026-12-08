@@ -1629,6 +1629,49 @@ final class ShipmentService
             $filtered = array_intersect_key($updatePayload, $columns);
             $shipment->update($filtered);
 
+            // Re-resolve transfer route / next hop for the updated destination branch
+            $shipment->refresh();
+            $routeProgress = app(TransferRouteProgressService::class)->resolveForShipment($shipment, null, true);
+            $routeUpdates = [];
+            if (!empty($routeProgress['has_route']) && empty($routeProgress['is_at_destination'])) {
+                $routeUpdates = [
+                    'transfer_route_id'  => $routeProgress['transfer_route_id'] ?? null,
+                    'next_hop_branch_id' => $routeProgress['next_hop_branch_id'] ?? null,
+                    'path_text'          => $routeProgress['path_text'] ?? null,
+                    'route_code'         => $routeProgress['route_code'] ?? null,
+                    'route_name'         => $routeProgress['route_name'] ?? null,
+                    'route_type'         => 'inter_branch',
+                ];
+            } else {
+                $routeUpdates = [
+                    'transfer_route_id'  => null,
+                    'next_hop_branch_id' => null,
+                    'path_text'          => null,
+                    'route_code'         => null,
+                    'route_name'         => null,
+                    'route_type'         => 'same_branch',
+                ];
+                if ($shipment->status === CourierStatus::SORTED_FOR_TRANSFER && !empty($routeProgress['is_at_destination'])) {
+                    $routeUpdates['status'] = CourierStatus::SORTED_FOR_DELIVERY;
+                    $newStatus = CourierStatus::SORTED_FOR_DELIVERY;
+                }
+            }
+            $filteredRouteUpdates = array_intersect_key($routeUpdates, $columns);
+            if ($filteredRouteUpdates !== []) {
+                $shipment->update($filteredRouteUpdates);
+            }
+
+            // Clear stale planned route steps when destination branch changes
+            if ($branchChanged && DB::getSchemaBuilder()->hasTable('shipment_route_steps')) {
+                DB::table('shipment_route_steps')
+                    ->where('shipment_id', $shipment->id)
+                    ->when(
+                        DB::getSchemaBuilder()->hasColumn('shipment_route_steps', 'dispatch_manifest_id'),
+                        fn ($q) => $q->whereNull('dispatch_manifest_id')
+                    )
+                    ->delete();
+            }
+
             // Synchronize secondary tables if they exist
             if (DB::getSchemaBuilder()->hasTable('shipment_charges')) {
                 DB::table('shipment_charges')
@@ -1701,6 +1744,179 @@ final class ShipmentService
                     event(new \App\Events\ShipmentStatusUpdated($fresh));
                 }
             } catch (\Throwable) {
+            }
+
+            return $fresh;
+        });
+    }
+
+    /**
+     * Super-admin / admin reconciliation: re-resolves destination branch,
+     * transfer route / next hop, delivery charge, and POD/collectable totals
+     * from current coordinates and packet products, and syncs connected tables.
+     */
+    public function reconcileShipment(
+        Shipment $shipment,
+        ?int $userId = null
+    ): Shipment {
+        return DB::transaction(function () use ($shipment, $userId) {
+            $shipment = Shipment::query()
+                ->lockForUpdate()
+                ->findOrFail($shipment->id);
+
+            $preview = $this->previewDeliveryLocationRecalculation($shipment, []);
+
+            $paidBy = strtolower((string) ($shipment->delivery_charge_paid_by ?? 'merchant'));
+            $paymentType = strtolower((string) ($shipment->payment_type ?? $shipment->payment_method ?? ''));
+            $isPod = in_array($paymentType, ['pod', 'cod', 'to_pay'], true);
+            $newDeliveryCharge = (float) $preview['new_delivery_charge'];
+            $oldDeliveryCharge = (float) $preview['old_delivery_charge'];
+
+            $packetProducts = is_array($shipment->packet_products) ? $shipment->packet_products : [];
+            $hasPacketProducts = count($packetProducts) > 0;
+            if ($hasPacketProducts) {
+                $goodsValue = 0.0;
+                foreach ($packetProducts as $item) {
+                    $qty = (float) ($item['quantity'] ?? $item['qty'] ?? 1);
+                    $unit = (float) ($item['unit_price'] ?? $item['price'] ?? 0);
+                    $lineTotal = isset($item['total']) ? (float) $item['total'] : ($qty * $unit);
+                    $goodsValue += max(0, $lineTotal);
+                }
+                $goodsValue = round($goodsValue, 2);
+            } else {
+                $currentCollectable = (float) ($shipment->total_collectable_amount ?? $shipment->total_collectable ?? $shipment->pod_amount ?? 0);
+                $goodsValue = $isPod
+                    ? max(0, round($currentCollectable - ($paidBy === 'customer' ? $oldDeliveryCharge : 0), 2))
+                    : 0.0;
+            }
+
+            $reconciledCollectable = $isPod
+                ? round($goodsValue + ($paidBy === 'customer' ? $newDeliveryCharge : 0), 2)
+                : 0.0;
+
+            $destBranchId = $preview['destination_branch']['branch_id'] ?? $shipment->destination_branch_id;
+            $destSubBranchId = $preview['destination_branch']['sub_branch_id'] ?? $shipment->destination_sub_branch_id;
+            $branchChanged = ((int) $destBranchId > 0 && (int) $destBranchId !== (int) $shipment->destination_branch_id);
+
+            $updatePayload = [
+                'destination_branch_id'     => $destBranchId,
+                'destination_sub_branch_id' => $destSubBranchId,
+                'delivery_charge'           => $newDeliveryCharge,
+                'delivery_fee'              => $newDeliveryCharge,
+                'delivery_charge_breakdown' => $preview['breakdown'],
+                'pod_charge'                => $preview['pod_charge'],
+                'total_collectable_amount'  => $reconciledCollectable,
+                'total_collectable'         => $reconciledCollectable,
+                'pod_amount'                => $reconciledCollectable,
+            ];
+            if ($preview['distance_km'] !== null) {
+                $updatePayload['route_distance_km'] = $preview['distance_km'];
+            }
+
+            $columns = $this->shipmentColumns();
+            $filtered = array_intersect_key($updatePayload, $columns);
+            $shipment->update($filtered);
+            $shipment->refresh();
+
+            $routeProgress = app(TransferRouteProgressService::class)->resolveForShipment($shipment, null, true);
+            $oldStatus = $shipment->status;
+            $newStatus = $shipment->status;
+            $isSameBranch = empty($routeProgress['has_route']) || !empty($routeProgress['is_at_destination']);
+
+            $routeUpdates = !$isSameBranch
+                ? [
+                    'transfer_route_id'  => $routeProgress['transfer_route_id'] ?? null,
+                    'next_hop_branch_id' => $routeProgress['next_hop_branch_id'] ?? null,
+                    'path_text'          => $routeProgress['path_text'] ?? null,
+                    'route_code'         => $routeProgress['route_code'] ?? null,
+                    'route_name'         => $routeProgress['route_name'] ?? null,
+                    'route_type'         => 'inter_branch',
+                ]
+                : [
+                    'transfer_route_id'  => null,
+                    'next_hop_branch_id' => null,
+                    'path_text'          => null,
+                    'route_code'         => null,
+                    'route_name'         => null,
+                    'route_type'         => 'same_branch',
+                ];
+
+            if ($isSameBranch && $shipment->status === CourierStatus::SORTED_FOR_TRANSFER && !empty($routeProgress['is_at_destination'])) {
+                $routeUpdates['status'] = CourierStatus::SORTED_FOR_DELIVERY;
+                $newStatus = CourierStatus::SORTED_FOR_DELIVERY;
+            }
+
+            $filteredRouteUpdates = array_intersect_key($routeUpdates, $columns);
+            if ($filteredRouteUpdates !== []) {
+                $shipment->update($filteredRouteUpdates);
+            }
+
+            if (($branchChanged || $isSameBranch) && DB::getSchemaBuilder()->hasTable('shipment_route_steps')) {
+                DB::table('shipment_route_steps')
+                    ->where('shipment_id', $shipment->id)
+                    ->when(
+                        DB::getSchemaBuilder()->hasColumn('shipment_route_steps', 'dispatch_manifest_id'),
+                        fn ($q) => $q->whereNull('dispatch_manifest_id')
+                    )
+                    ->delete();
+            }
+
+            if (DB::getSchemaBuilder()->hasTable('shipment_charges')) {
+                DB::table('shipment_charges')
+                    ->where('shipment_id', $shipment->id)
+                    ->update([
+                        'delivery_charge' => $newDeliveryCharge,
+                        'breakdown'       => json_encode($preview['breakdown']),
+                        'updated_at'      => now(),
+                    ]);
+            }
+
+            if (DB::getSchemaBuilder()->hasTable('pod_transactions')) {
+                DB::table('pod_transactions')
+                    ->where('shipment_id', $shipment->id)
+                    ->update([
+                        'delivery_charge' => $newDeliveryCharge,
+                        'total_collected' => $reconciledCollectable,
+                        'updated_at'      => now(),
+                    ]);
+            }
+
+            if (DB::getSchemaBuilder()->hasTable('delivery_assignments')) {
+                DB::table('delivery_assignments')
+                    ->where('shipment_id', $shipment->id)
+                    ->whereIn('status', ['assigned', 'accepted', 'out_for_delivery'])
+                    ->update([
+                        'pod_collected_amount' => $reconciledCollectable,
+                        'updated_at'           => now(),
+                    ]);
+            }
+
+            $this->createTrackingEvent(
+                shipment: $shipment,
+                oldStatus: $oldStatus,
+                newStatus: $newStatus,
+                description: sprintf(
+                    'Shipment reconciled by admin: delivery charge NPR %s, POD total NPR %s.',
+                    number_format($newDeliveryCharge, 2),
+                    number_format($reconciledCollectable, 2)
+                )
+            );
+
+            $fresh = $shipment->fresh();
+            try {
+                app(\Modules\Webhook\Services\WebhookService::class)->queueShipmentEvent(
+                    $fresh,
+                    'shipment.location_updated',
+                    [
+                        'reconciled'                   => true,
+                        'old_delivery_charge'          => $oldDeliveryCharge,
+                        'new_delivery_charge'          => $newDeliveryCharge,
+                        'new_total_collectable_amount' => $reconciledCollectable,
+                        'destination_branch'           => $preview['destination_branch'],
+                    ]
+                );
+            } catch (\Throwable $e) {
+                report($e);
             }
 
             return $fresh;

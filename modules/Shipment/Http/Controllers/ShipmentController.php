@@ -1016,6 +1016,31 @@ final class ShipmentController extends Controller
         );
     }
 
+    public function reconcile(
+        Request $request,
+        Shipment $shipment,
+        ShipmentService $service
+    ) {
+        $this->authorizeShipment($request, $shipment);
+
+        $reconciled = $service->reconcileShipment($shipment, $request->user()?->id);
+
+        return ApiResponse::success(
+            $reconciled->fresh([
+                'merchant',
+                'items',
+                'trackingEvents',
+                'originBranch',
+                'originSubBranch',
+                'destinationBranch',
+                'destinationSubBranch',
+                'currentBranch',
+                'currentSubBranch',
+            ]),
+            'Shipment route, delivery charge, and POD total reconciled.'
+        );
+    }
+
 
     /*
     |--------------------------------------------------------------------------

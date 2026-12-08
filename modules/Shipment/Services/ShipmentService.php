@@ -1661,6 +1661,17 @@ final class ShipmentService
                 $shipment->update($filteredRouteUpdates);
             }
 
+            // Clear stale planned route steps when destination branch changes
+            if ($branchChanged && DB::getSchemaBuilder()->hasTable('shipment_route_steps')) {
+                DB::table('shipment_route_steps')
+                    ->where('shipment_id', $shipment->id)
+                    ->when(
+                        DB::getSchemaBuilder()->hasColumn('shipment_route_steps', 'dispatch_manifest_id'),
+                        fn ($q) => $q->whereNull('dispatch_manifest_id')
+                    )
+                    ->delete();
+            }
+
             // Synchronize secondary tables if they exist
             if (DB::getSchemaBuilder()->hasTable('shipment_charges')) {
                 DB::table('shipment_charges')

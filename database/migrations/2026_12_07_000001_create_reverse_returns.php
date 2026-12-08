@@ -5,14 +5,10 @@ use Illuminate\Support\Facades\Schema;
 return new class extends Migration {
     public function up(): void {
         if (! Schema::hasColumn('shipments', 'deleted_at')) { Schema::table('shipments', fn (Blueprint $t) => $t->softDeletes()); }
-        Schema::table('shipments', fn (Blueprint $t) => $t->string('unassigned_merchant_order_id')->nullable());
-        Schema::create('return_runs', function (Blueprint $t) {
-            $t->id(); $t->string('run_number')->unique(); $t->string('status')->default('assigned');
-            $t->foreignId('branch_id')->constrained('branches');
-            $t->foreignId('rider_id')->constrained('users');
-            $t->timestamps();
-        });
-        Schema::create('shipment_returns', function (Blueprint $t) {
+        if (! Schema::hasColumn('shipments', 'unassigned_merchant_order_id')) {
+            Schema::table('shipments', fn (Blueprint $t) => $t->string('unassigned_merchant_order_id')->nullable());
+        }
+        if (! Schema::hasTable('shipment_returns')) { Schema::create('shipment_returns', function (Blueprint $t) {
             $t->id(); $t->foreignId('shipment_id')->constrained('shipments');
             $t->foreignId('merchant_id')->constrained('merchants');
             $t->foreignId('return_run_id')->nullable()->constrained('return_runs');
@@ -30,15 +26,15 @@ return new class extends Migration {
             $t->decimal('customer_charge', 12, 2)->default(0);
             $t->unsignedInteger('event_version')->default(0); $t->timestamps();
             $t->unique(['merchant_id', 'store_return_id']);
-        });
-        Schema::create('shipment_return_events', function (Blueprint $t) {
+        }); }
+        if (! Schema::hasTable('shipment_return_events')) { Schema::create('shipment_return_events', function (Blueprint $t) {
             $t->id(); $t->foreignId('shipment_return_id')->constrained('shipment_returns');
             $t->string('event'); $t->json('payload'); $t->timestamps();
-        });
+        }); }
     }
     public function down(): void {
         Schema::table('shipments', fn (Blueprint $t) => $t->dropColumn('unassigned_merchant_order_id'));
         // Keep deleted_at: deployed databases may have had it before this migration.
-        Schema::dropIfExists('shipment_return_events'); Schema::dropIfExists('shipment_returns'); Schema::dropIfExists('return_runs');
+        Schema::dropIfExists('shipment_return_events'); Schema::dropIfExists('shipment_returns');
     }
 };

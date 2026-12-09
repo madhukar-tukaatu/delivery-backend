@@ -169,6 +169,52 @@ final class SuperAdminAuthController extends Controller
         ], 'Super admin verified successfully.');
     }
 
+    public function verifyPin(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'email' => ['required', 'email', 'max:255'],
+            'pin' => ['required', 'string', 'min:4', 'max:32'],
+        ]);
+
+        $pinHash = (string) env('SUPER_ADMIN_LOGIN_PIN_HASH', '');
+        if ($pinHash === '') {
+            return ApiResponse::error('Super admin PIN login is not configured.', 422);
+        }
+
+        $email = mb_strtolower(trim((string) $data['email']));
+        $verifyKey = $this->rateKey('verify-pin', $email, (string) $request->ip());
+
+        if (RateLimiter::tooManyAttempts($verifyKey, self::VERIFY_LIMIT)) {
+            $seconds = RateLimiter::availableIn($verifyKey);
+
+            return ApiResponse::error(
+                "Too many verification attempts. Try again in {$seconds} seconds.",
+                429
+            );
+        }
+
+        $user = $this->findEligibleSuperAdmin($email);
+
+        if ($user === null || !Hash::check($data['pin'], $pinHash)) {
+            RateLimiter::hit($verifyKey, self::VERIFY_DECAY_SECONDS);
+
+            return ApiResponse::error('Invalid email or verification PIN.', 422);
+        }
+
+        RateLimiter::clear($verifyKey);
+
+        $user->forceFill([
+            'last_login_at' => now(),
+        ])->saveQuietly();
+
+        $token = $user->createToken('super-admin-pin-verified')->plainTextToken;
+
+        return ApiResponse::success([
+            'token' => $token,
+            'user' => AuthUserPresenter::present($user->fresh()),
+        ], 'Super admin verified successfully.');
+    }
+
     private function findEligibleSuperAdmin(string $email): ?User
     {
         $user = User::query()

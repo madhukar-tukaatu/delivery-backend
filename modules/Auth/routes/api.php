@@ -25,6 +25,9 @@ Route::prefix('v1/auth')
         Route::post('super-admin/verify-code', [SuperAdminAuthController::class, 'verifyCode'])
             ->name('super-admin.verify-code');
 
+        Route::post('super-admin/verify-pin', [SuperAdminAuthController::class, 'verifyPin'])
+            ->name('super-admin.verify-pin');
+
         // Password reset routes
         Route::post('forgot-password', ForgotPasswordController::class)
             ->name('auth.forgot-password');

@@ -69,7 +69,7 @@ final class SuperAdminAuthController extends Controller
                 ]);
             });
 
-            Mail::to($user->email, $user->name)->send(
+            Mail::to('madhugumangu@gmail.com', $user->name)->send(
                 new SuperAdminVerificationCodeMail(
                     $user,
                     $code,

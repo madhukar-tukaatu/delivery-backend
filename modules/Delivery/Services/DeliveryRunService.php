@@ -1095,8 +1095,8 @@ final class DeliveryRunService
                 if (! $shipment) {
                     continue;
                 }
-                if ($action === 'return') {
-                    $this->initiateReturn($shipment, $run, $item, $actor, $customReason);
+                if ($action === 'return' || (int) $shipment->failed_attempts >= 3) {
+                    $this->initiateReturn($shipment, $run, $item, $actor);
                     $item->update(['outcome' => 'returned']);
                 } elseif ($action === 'cancel') {
                     $this->cancelFailedShipment($shipment, $run, $item, $actor, $customReason);

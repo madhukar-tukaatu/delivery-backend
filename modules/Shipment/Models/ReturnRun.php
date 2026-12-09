@@ -70,4 +70,9 @@ final class ReturnRun extends Model
     {
         return $this->hasMany(ReturnRunItem::class, 'return_run_id')->orderBy('sequence');
     }
+
+    public function shipmentReturns(): HasMany
+    {
+        return $this->hasMany(ShipmentReturn::class, 'return_run_id');
+    }
 }

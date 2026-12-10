@@ -1442,7 +1442,11 @@ final class DeliveryRunService
         $runId = DB::table('delivery_run_items as ri')
             ->join('delivery_runs as r', 'r.id', '=', 'ri.delivery_run_id')
             ->where('ri.shipment_id', $shipmentId)
-            ->where('ri.status', '!=', DeliveryRunItem::STATUS_REMOVED)
+            ->whereNotIn('ri.status', [
+                DeliveryRunItem::STATUS_REMOVED,
+                DeliveryRunItem::STATUS_FAILED,
+                DeliveryRunItem::STATUS_DELIVERED,
+            ])
             ->whereIn('r.status', DeliveryRun::ACTIVE_STATUSES)
             ->value('r.id');
 

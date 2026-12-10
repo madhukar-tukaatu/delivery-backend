@@ -626,9 +626,9 @@ class DeliveryWorkflowService
         return $result;
     }
 
-    public function failed(DeliveryAssignment $delivery, User $user, string $reason, bool $viaRun = false): Shipment
+    public function failed(DeliveryAssignment $delivery, User $user, string $reason, bool $viaRun = false, bool $deductAttempt = true): Shipment
     {
-        $result = DB::transaction(function () use ($delivery, $user, $reason, $viaRun) {
+        $result = DB::transaction(function () use ($delivery, $user, $reason, $viaRun, $deductAttempt) {
             $delivery = DeliveryAssignment::query()->lockForUpdate()->findOrFail($delivery->id);
 
             if (! $viaRun) {
@@ -637,13 +637,19 @@ class DeliveryWorkflowService
 
             $shipment = $delivery->shipment;
 
-            $failedAttempts = (int) ($shipment->failed_attempts ?? 0) + 1;
+            $normalizedReason = strtolower(trim($reason));
+            $isOperationalCarryover = ! $deductAttempt
+                || str_contains($normalizedReason, 'insufficient time')
+                || str_contains($normalizedReason, 'time limit');
+
+            $currentFailed = (int) ($shipment->failed_attempts ?? 0);
+            $failedAttempts = $isOperationalCarryover ? $currentFailed : $currentFailed + 1;
             $maxAttempts = (int) ($shipment->max_delivery_attempts ?? 3);
             if ($maxAttempts <= 0) {
                 $maxAttempts = 3;
             }
             $retriesLeft = max(0, $maxAttempts - $failedAttempts);
-            $attemptNo = (int) ($delivery->attempt_no ?? $failedAttempts);
+            $attemptNo = (int) ($delivery->attempt_no ?? max(1, $failedAttempts));
 
             $delivery->update([
                 'status' => 'failed',
@@ -658,10 +664,14 @@ class DeliveryWorkflowService
                 'failed_attempts' => $failedAttempts,
             ]);
 
+            $trackingMessage = $isOperationalCarryover
+                ? "Delivery attempt {$attemptNo} not completed (no retry deducted): {$reason} ({$retriesLeft} retries remaining)."
+                : "Delivery attempt {$attemptNo} failed: {$reason} ({$retriesLeft} retries remaining).";
+
             $this->trackingService->record(
                 $shipment->fresh(),
                 CourierStatus::DELIVERY_FAILED,
-                "Delivery attempt {$attemptNo} failed: {$reason} ({$retriesLeft} retries remaining).",
+                $trackingMessage,
                 $user->id
             );
             $this->webhookService->queueShipmentEvent($shipment->fresh(), 'delivery.failed', [

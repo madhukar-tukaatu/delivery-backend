@@ -1077,7 +1077,8 @@ final class DeliveryRunService
                 $reason = trim((string) ($choices[$item->id]['reason'] ?? '')) ?: 'Not delivered on '.$run->run_number.'; returned to branch.';
                 $delivery = $item->delivery_id ? DeliveryAssignment::query()->find($item->delivery_id) : null;
                 if ($delivery && ! in_array($delivery->status, ['delivered', 'failed', 'cancelled'], true)) {
-                    $this->workflow->failed($delivery, $actor, $reason, true);
+                    // Uncompleted parcels (e.g. insufficient time) do not deduct customer retry attempts.
+                    $this->workflow->failed($delivery, $actor, $reason, true, false);
                 }
                 $item->refresh();
                 $this->applyDeliveryState($item);

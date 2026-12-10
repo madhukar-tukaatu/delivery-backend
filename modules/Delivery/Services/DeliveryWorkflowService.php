@@ -689,10 +689,10 @@ class DeliveryWorkflowService
                 'max_attempts' => $maxAttempts,
                 'failed_at' => $delivery->failed_at?->toIso8601String(),
                 'counted_attempt' => (bool) $delivery->arrived_at,
-                'failed_attempts' => $attempts,
+                'failed_attempts' => $failedAttempts,
             ]);
 
-            if ($attempts >= 3) {
+            if ($failedAttempts >= 3) {
                 // Preserve the failed run item so branch closure can receive it.
                 $this->syncDeliveryRun((int) $delivery->id);
                 app(\Modules\Shipment\Services\ShipmentReturnService::class)->initiateReturn($shipment, $reason, $user, 'delivery_attempt_limit');

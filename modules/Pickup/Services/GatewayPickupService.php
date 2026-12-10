@@ -1032,40 +1032,294 @@ final class GatewayPickupService
             return $pickup;
         }
 
-        $schema = DB::getSchemaBuilder();
-        if ($schema->hasColumn('pickup_requests', 'store_confirmed')) {
-            $pickup->store_confirmed = $targetStatus === 'confirmed';
-        }
-        if ($schema->hasColumn('pickup_requests', 'store_confirmation_status')) {
-            $pickup->store_confirmation_status = $targetStatus;
-        }
-        if ($schema->hasColumn('pickup_requests', 'store_confirmed_at')) {
-            $pickup->store_confirmed_at = now();
-        }
-        if ($schema->hasColumn('pickup_requests', 'store_confirmed_by_name') && isset($data['confirmed_by'])) {
-            $pickup->store_confirmed_by_name = trim((string) $data['confirmed_by']) ?: null;
-        }
-        if ($schema->hasColumn('pickup_requests', 'store_confirmed_shipments')) {
-            $pickup->store_confirmed_shipments = $submittedShipments;
-        }
-        if ($schema->hasColumn('pickup_requests', 'store_confirmation_note') && array_key_exists('note', $data)) {
-            $pickup->store_confirmation_note = trim((string) ($data['note'] ?? '')) ?: null;
-        }
+        $confirmedAt = now();
+        $confirmedByName = isset($data['confirmed_by'])
+            ? (trim((string) $data['confirmed_by']) ?: null)
+            : null;
+        $note = array_key_exists('note', $data)
+            ? (trim((string) ($data['note'] ?? '')) ?: null)
+            : null;
 
-        $pickup->save();
+        $fresh = DB::transaction(function () use (
+            $pickup,
+            $targetStatus,
+            $submittedShipments,
+            $confirmedAt,
+            $confirmedByName,
+            $note,
+            $data
+        ): PickupRequest {
+            $lockedPickup = PickupRequest::query()
+                ->whereKey($pickup->id)
+                ->lockForUpdate()
+                ->firstOrFail();
 
-        $fresh = $pickup->fresh([
-            'merchant',
-            'pickupLocation',
-            'pickupBranch',
-            'pickupSubBranch',
-            'assignedRider',
-            'shipments',
-        ]);
+            $schema = DB::getSchemaBuilder();
+            if ($schema->hasColumn('pickup_requests', 'store_confirmed')) {
+                $lockedPickup->store_confirmed = $targetStatus === 'confirmed';
+            }
+            if ($schema->hasColumn('pickup_requests', 'store_confirmation_status')) {
+                $lockedPickup->store_confirmation_status = $targetStatus;
+            }
+            if ($schema->hasColumn('pickup_requests', 'store_confirmed_at')) {
+                $lockedPickup->store_confirmed_at = $confirmedAt;
+            }
+            if ($schema->hasColumn('pickup_requests', 'store_confirmed_by_name') && $confirmedByName !== null) {
+                $lockedPickup->store_confirmed_by_name = $confirmedByName;
+            }
+            if ($schema->hasColumn('pickup_requests', 'store_confirmed_shipments')) {
+                $lockedPickup->store_confirmed_shipments = $submittedShipments;
+            }
+            if ($schema->hasColumn('pickup_requests', 'store_confirmation_note') && array_key_exists('note', $data)) {
+                $lockedPickup->store_confirmation_note = $note;
+            }
+
+            if ($targetStatus !== 'disputed') {
+                if ($schema->hasColumn('pickup_requests', 'picked_up_at') && $lockedPickup->picked_up_at === null) {
+                    $lockedPickup->picked_up_at = $confirmedAt;
+                }
+                if ($targetStatus === 'confirmed' && $lockedPickup->status === PickupStatus::ARRIVED) {
+                    $lockedPickup->status = PickupStatus::COLLECTED;
+                }
+            }
+
+            $lockedPickup->save();
+
+            // Update pickup_request_shipments & shipments tables
+            $pivotColumns = $schema->hasTable('pickup_request_shipments')
+                ? $schema->getColumnListing('pickup_request_shipments')
+                : [];
+            $shipmentColumns = $schema->hasTable('shipments')
+                ? $schema->getColumnListing('shipments')
+                : [];
+            $hasPickupStatusCol = in_array('pickup_status', $shipmentColumns, true);
+
+            $items = PickupRequestShipment::query()
+                ->where('pickup_request_id', $lockedPickup->id)
+                ->whereNull('removed_at')
+                ->with('shipment')
+                ->lockForUpdate()
+                ->get();
+
+            foreach ($items as $item) {
+                $shipment = $item->shipment;
+                if (! $shipment) {
+                    continue;
+                }
+
+                $isConfirmedShipment = in_array($shipment->tracking_number, $submittedShipments, true);
+
+                if ($isConfirmedShipment) {
+                    if ($targetStatus !== 'disputed') {
+                        if ($item->status === PickupShipmentStatus::PENDING) {
+                            $item->status = PickupShipmentStatus::COLLECTED;
+                        }
+                        if (in_array('collection_status', $pivotColumns, true) && in_array((string) $item->collection_status, ['', 'pending'], true)) {
+                            $item->collection_status = PickupShipmentStatus::COLLECTED;
+                        }
+                        if (in_array('collected_at', $pivotColumns, true) && $item->collected_at === null) {
+                            $item->collected_at = $confirmedAt;
+                        }
+                        $item->save();
+
+                        $oldStatus = (string) $shipment->status;
+                        $shipmentDirty = false;
+                        if (in_array($oldStatus, [CourierStatus::AWAITING_PICKUP, CourierStatus::PICKUP_ASSIGNED], true)) {
+                            $shipment->status = CourierStatus::PICKED_UP;
+                            $shipment->merchant_status = CourierStatus::merchantStatus(CourierStatus::PICKED_UP);
+                            $shipmentDirty = true;
+                        }
+                        if ($hasPickupStatusCol && $shipment->pickup_status !== 'picked_up') {
+                            $shipment->pickup_status = 'picked_up';
+                            $shipmentDirty = true;
+                        }
+                        if ($shipmentDirty) {
+                            $shipment->save();
+                        }
+
+                        $this->createTrackingEvent(
+                            shipment: $shipment,
+                            oldStatus: $oldStatus,
+                            newStatus: (string) $shipment->status,
+                            description: "Store confirmed pickup collection ({$lockedPickup->request_number})."
+                        );
+                    }
+                } elseif (in_array($targetStatus, ['partial', 'disputed'], true)) {
+                    if (trim((string) $item->remarks) === '') {
+                        $item->remarks = 'Not included in store confirmation.';
+                        $item->save();
+                    }
+                }
+            }
+
+            if ($schema->hasTable('pickup_events')) {
+                $eventCols = $schema->getColumnListing('pickup_events');
+                $eventData = array_intersect_key([
+                    'pickup_request_id' => $lockedPickup->id,
+                    'event_type' => 'store_confirmed',
+                    'type' => 'store_confirmed',
+                    'description' => "Store confirmed pickup collection ({$targetStatus}).",
+                    'created_by' => null,
+                    'created_at' => $confirmedAt,
+                    'updated_at' => $confirmedAt,
+                ], array_flip($eventCols));
+                if (! empty($eventData)) {
+                    DB::table('pickup_events')->insert($eventData);
+                }
+            }
+
+            return $lockedPickup->fresh([
+                'merchant',
+                'pickupLocation',
+                'pickupBranch',
+                'pickupSubBranch',
+                'assignedRider',
+                'shipments',
+            ]);
+        });
+
+        try {
+            app(PickupRunService::class)->syncFromPickupRequest($fresh);
+        } catch (\Throwable) {
+        }
 
         app(PickupCallbackService::class)->storeConfirmed($fresh);
 
+        try {
+            $webhookService = app(\Modules\Webhook\Services\WebhookService::class);
+            foreach ($fresh->shipments as $shipment) {
+                $webhookService->queueShipmentEvent($shipment, 'pickup.store_confirmed', [
+                    'pickup_request_number' => $fresh->request_number,
+                    'store_confirmed' => (bool) ($fresh->store_confirmed ?? false),
+                    'store_confirmation_status' => $fresh->store_confirmation_status,
+                    'store_confirmed_at' => $fresh->store_confirmed_at?->toIso8601String(),
+                ]);
+            }
+        } catch (\Throwable) {
+        }
+
         return $fresh;
+    }
+
+    /**
+     * Handle an inbound store-confirmation webhook from Tukaatu / Store Manager
+     * (e.g. POST /api/v1/express/callback with event pickup.store_confirmed).
+     */
+    public function confirmByWebhook(
+        array $payload,
+        string $rawBody,
+        string $timestamp,
+        string $signature,
+    ): PickupRequest {
+        $requestNumber = trim((string) (
+            $payload['request_number']
+            ?? data_get($payload, 'pickup.request_number')
+            ?? data_get($payload, 'data.request_number')
+            ?? ''
+        ));
+
+        $storeReference = trim((string) (
+            $payload['store_reference']
+            ?? data_get($payload, 'pickup.store_reference')
+            ?? data_get($payload, 'data.store_reference')
+            ?? ''
+        ));
+
+        $merchantId = (int) (
+            $payload['merchant_id']
+            ?? data_get($payload, 'pickup.merchant_id')
+            ?? data_get($payload, 'data.merchant_id')
+            ?? 0
+        );
+
+        $pickup = PickupRequest::query()
+            ->when($merchantId > 0, fn ($q) => $q->where('merchant_id', $merchantId))
+            ->where(function ($q) use ($requestNumber, $storeReference): void {
+                if ($requestNumber !== '') {
+                    $q->where('request_number', $requestNumber);
+                }
+                if ($storeReference !== '') {
+                    $requestNumber !== ''
+                        ? $q->orWhere('store_reference', $storeReference)
+                        : $q->where('store_reference', $storeReference);
+                }
+            })
+            ->with('merchant')
+            ->first();
+
+        if (! $pickup) {
+            abort(404, 'Pickup request was not found.');
+        }
+
+        $this->verifyInboundWebhookSignature($rawBody, $timestamp, $signature, $pickup->merchant);
+
+        $data = [
+            'status' => $payload['status']
+                ?? data_get($payload, 'pickup.store_confirmation_status')
+                ?? data_get($payload, 'data.status')
+                ?? 'confirmed',
+            'confirmed_shipments' => $payload['confirmed_shipments']
+                ?? data_get($payload, 'pickup.store_confirmed_shipments')
+                ?? data_get($payload, 'data.confirmed_shipments'),
+            'confirmed_by' => $payload['confirmed_by']
+                ?? data_get($payload, 'pickup.store_confirmed_by_name')
+                ?? data_get($payload, 'data.confirmed_by'),
+            'note' => $payload['note']
+                ?? data_get($payload, 'pickup.store_confirmation_note')
+                ?? data_get($payload, 'data.note'),
+        ];
+
+        return $this->confirmByStore(
+            merchantId: (int) $pickup->merchant_id,
+            requestNumber: (string) $pickup->request_number,
+            data: array_filter($data, static fn ($v) => $v !== null),
+        );
+    }
+
+    private function verifyInboundWebhookSignature(
+        string $rawBody,
+        string $timestamp,
+        string $signature,
+        ?Merchant $merchant = null,
+    ): void {
+        $secrets = array_values(array_unique(array_filter([
+            trim((string) config('services.tukaatu.callback_secret')),
+            trim((string) config('services.store_manager.payment.shared_secret')),
+            trim((string) ($merchant?->integration_callback_secret ?? '')),
+        ])));
+
+        if (empty($secrets)) {
+            return;
+        }
+
+        if ($signature === '') {
+            if ((bool) config('services.tukaatu.callback_require_signature', false)) {
+                abort(401, 'X-Tukaatu-Signature header is required.');
+            }
+
+            return;
+        }
+
+        if ($timestamp !== '' && ctype_digit($timestamp)) {
+            $tolerance = (int) config('services.tukaatu.webhook_tolerance', 300);
+            if (abs(now()->timestamp - (int) $timestamp) > $tolerance) {
+                abort(401, 'Invalid Tukaatu callback timestamp.');
+            }
+        }
+
+        foreach ($secrets as $secret) {
+            $candidates = [$rawBody];
+            if ($timestamp !== '') {
+                array_unshift($candidates, $timestamp . '.' . $rawBody);
+            }
+            foreach ($candidates as $message) {
+                if (hash_equals(hash_hmac('sha256', $message, $secret), $signature)) {
+                    return;
+                }
+            }
+        }
+
+        abort(401, 'Invalid Tukaatu callback signature.');
     }
 
     /*

@@ -4,6 +4,7 @@ use Modules\Auth\Http\Controllers\AuthController;
 use Modules\Auth\Http\Controllers\ForgotPasswordController;
 use Modules\Auth\Http\Controllers\ResetPasswordController;
 use Modules\Auth\Http\Controllers\SetInitialPasswordController;
+use Modules\Auth\Http\Controllers\SuperAdminAuthController;
 
 Route::prefix('v1/auth')
     ->name('auth.')
@@ -17,6 +18,15 @@ Route::prefix('v1/auth')
 
         Route::post('login', [AuthController::class, 'login'])
             ->name('login');
+
+        Route::post('super-admin/request-code', [SuperAdminAuthController::class, 'requestCode'])
+            ->name('super-admin.request-code');
+
+        Route::post('super-admin/verify-code', [SuperAdminAuthController::class, 'verifyCode'])
+            ->name('super-admin.verify-code');
+
+        Route::post('super-admin/verify-pin', [SuperAdminAuthController::class, 'verifyPin'])
+            ->name('super-admin.verify-pin');
 
         // Password reset routes
         Route::post('forgot-password', ForgotPasswordController::class)

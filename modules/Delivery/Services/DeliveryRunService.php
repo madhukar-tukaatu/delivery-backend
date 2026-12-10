@@ -1077,7 +1077,8 @@ final class DeliveryRunService
                 $reason = trim((string) ($choices[$item->id]['reason'] ?? '')) ?: 'Not delivered on '.$run->run_number.'; returned to branch.';
                 $delivery = $item->delivery_id ? DeliveryAssignment::query()->find($item->delivery_id) : null;
                 if ($delivery && ! in_array($delivery->status, ['delivered', 'failed', 'cancelled'], true)) {
-                    $this->workflow->failed($delivery, $actor, $reason, true);
+                    // Uncompleted parcels (e.g. insufficient time) do not deduct customer retry attempts.
+                    $this->workflow->failed($delivery, $actor, $reason, true, false);
                 }
                 $item->refresh();
                 $this->applyDeliveryState($item);
@@ -1095,8 +1096,8 @@ final class DeliveryRunService
                 if (! $shipment) {
                     continue;
                 }
-                if ($action === 'return') {
-                    $this->initiateReturn($shipment, $run, $item, $actor, $customReason);
+                if ($action === 'return' || (int) $shipment->failed_attempts >= 3) {
+                    $this->initiateReturn($shipment, $run, $item, $actor);
                     $item->update(['outcome' => 'returned']);
                 } elseif ($action === 'cancel') {
                     $this->cancelFailedShipment($shipment, $run, $item, $actor, $customReason);
@@ -1441,7 +1442,11 @@ final class DeliveryRunService
         $runId = DB::table('delivery_run_items as ri')
             ->join('delivery_runs as r', 'r.id', '=', 'ri.delivery_run_id')
             ->where('ri.shipment_id', $shipmentId)
-            ->where('ri.status', '!=', DeliveryRunItem::STATUS_REMOVED)
+            ->whereNotIn('ri.status', [
+                DeliveryRunItem::STATUS_REMOVED,
+                DeliveryRunItem::STATUS_FAILED,
+                DeliveryRunItem::STATUS_DELIVERED,
+            ])
             ->whereIn('r.status', DeliveryRun::ACTIVE_STATUSES)
             ->value('r.id');
 

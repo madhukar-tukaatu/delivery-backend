@@ -1180,6 +1180,10 @@ final class PickupRequestService
                     ]);
                 }
 
+                $shipment = Shipment::query()
+                    ->lockForUpdate()
+                    ->findOrFail($shipment->id);
+
                 /*
                 |--------------------------------------------------------------------------
                 | Only a shipment that reached the branch (picked up but not yet
@@ -1801,6 +1805,29 @@ final class PickupRequestService
         $item->save();
     }
 
+    private function ensureStoreConfirmedCollection(
+        PickupRequest $pickup
+    ): void {
+        if (! DB::getSchemaBuilder()->hasColumn('pickup_requests', 'store_confirmed')) {
+            return;
+        }
+
+        $isConfirmed = (bool) ($pickup->store_confirmed ?? false)
+            || in_array((string) ($pickup->store_confirmation_status ?? ''), ['confirmed', 'partial'], true);
+
+        if ($isConfirmed) {
+            return;
+        }
+
+        $message = (string) ($pickup->store_confirmation_status ?? '') === 'disputed'
+            ? 'The store has disputed the pickup collection. Resolve the discrepancy before validating at the branch.'
+            : 'The store has not confirmed the collection.';
+
+        throw ValidationException::withMessages([
+            'store_confirmed' => [$message],
+        ]);
+    }
+
     private function pivotHasColumn(
         string $column
     ): bool {
@@ -2236,6 +2263,8 @@ final class PickupRequestService
                         ],
                     ]);
                 }
+
+                $this->ensureStoreConfirmedCollection($pickup);
 
                 $uncollectedCount = $pickup
                     ->activeShipments()

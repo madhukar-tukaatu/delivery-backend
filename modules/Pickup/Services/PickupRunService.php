@@ -1128,6 +1128,9 @@ class PickupRunService
             'pickup_request_id' => $pr->id,
             'request_number' => $pr->request_number,
             'status' => $pr->status,
+            'store_confirmed' => (bool) ($pr->store_confirmed ?? false),
+            'store_confirmation_status' => $pr->store_confirmation_status,
+            'store_confirmed_at' => $pr->store_confirmed_at?->toIso8601String(),
             'merchant' => $pr->relationLoaded('merchant') && $pr->merchant ? [
                 'id' => $pr->merchant->id,
                 'name' => $pr->merchant->name,

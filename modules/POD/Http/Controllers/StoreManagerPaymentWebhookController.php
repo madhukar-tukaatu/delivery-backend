@@ -6,6 +6,8 @@ use App\Http\Controllers\Controller;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Modules\Pickup\Http\Resources\GatewayPickupResource;
+use Modules\Pickup\Services\GatewayPickupService;
 use Modules\POD\Services\StoreManagerPaymentService;
 use Modules\POD\Services\TukaatuPodPaymentService;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
@@ -46,6 +48,24 @@ final class StoreManagerPaymentWebhookController extends Controller
 
         if ($this->isDeliveryPodEvent($normalized)) {
             return $this->podCallback($request, $tukaatu);
+        }
+
+        if ($this->isPickupConfirmationEvent($normalized)) {
+            try {
+                $pickup = app(GatewayPickupService::class)->confirmByWebhook(
+                    payload: $payload,
+                    rawBody: $rawBody,
+                    timestamp: trim((string) $request->header('X-Tukaatu-Timestamp')),
+                    signature: trim((string) $request->header('X-Tukaatu-Signature')),
+                );
+            } catch (HttpExceptionInterface $e) {
+                return ApiResponse::error($e->getMessage() ?: 'Pickup confirmation webhook rejected.', $e->getStatusCode());
+            }
+
+            return ApiResponse::success(
+                new GatewayPickupResource($pickup),
+                'Pickup store confirmation webhook processed.'
+            );
         }
 
         $eventId = trim((string) $request->header('X-Tukaatu-Event-ID'));
@@ -108,6 +128,18 @@ final class StoreManagerPaymentWebhookController extends Controller
             'message' => 'POD payment event processed.',
             'data' => $data,
         ]);
+    }
+
+    private function isPickupConfirmationEvent(string $normalized): bool
+    {
+        return in_array($normalized, [
+            'pickup.store_confirmed',
+            'pickup.collection_confirmed',
+            'pickup.confirmed',
+            'pickup_store_confirmed',
+            'pickup_collection_confirmed',
+            'pickup_confirmed',
+        ], true);
     }
 
     private function isDeliveryPodEvent(string $normalized): bool

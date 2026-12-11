@@ -293,6 +293,14 @@ Route::prefix('v1/admin')
                 ]
             )->name('shipments.reconcile');
 
+            Route::post(
+                'shipments/{shipment}/revert-status',
+                [
+                    ShipmentController::class,
+                    'revertStatus',
+                ]
+            )->name('shipments.revert-status');
+
             /*
             |--------------------------------------------------------------------------
             | SHIPMENT TASKS

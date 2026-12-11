@@ -1358,41 +1358,6 @@ final class ShipmentService
                         'parcel_quantity' => $count,
                         'updated_at' => now(),
                     ]);
-
-                if ($count === 0) {
-                    $pickup = \Modules\Pickup\Models\PickupRequest::query()
-                        ->lockForUpdate()
-                        ->find($pivot->pickup_request_id);
-
-                    if ($pickup && in_array($pickup->status, \Modules\Pickup\Support\PickupStatus::acceptingShipments(), true)) {
-                        $cancelReason = 'Auto-cancelled: all shipments in this pickup were cancelled.';
-                        $pickup->status = \Modules\Pickup\Support\PickupStatus::CANCELLED;
-                        $pickup->cancelled_at = now();
-                        $pickup->remarks = $cancelReason;
-                        $pickup->save();
-
-                        if (DB::getSchemaBuilder()->hasTable('pickup_events')) {
-                            DB::table('pickup_events')->insert([
-                                'pickup_request_id' => $pickup->id,
-                                'event_type' => 'cancelled',
-                                'description' => $cancelReason,
-                                'created_at' => now(),
-                                'updated_at' => now(),
-                            ]);
-                        }
-
-                        try {
-                            app(\Modules\Pickup\Services\PickupRunService::class)->syncFromPickupRequest($pickup->fresh());
-                        } catch (\Throwable) {
-                        }
-
-                        try {
-                            app(\Modules\Pickup\Services\PickupCallbackService::class)->pickupCancelled($pickup->fresh(), $cancelReason);
-                        } catch (\Throwable $e) {
-                            report($e);
-                        }
-                    }
-                }
             }
         }
     }

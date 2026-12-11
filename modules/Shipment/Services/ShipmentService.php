@@ -1553,7 +1553,6 @@ final class ShipmentService
                 'pod_charge'                => $preview['pod_charge'],
                 'total_collectable_amount'  => $preview['new_total_collectable_amount'],
                 'total_collectable'         => $preview['new_total_collectable_amount'],
-                'pod_amount'                => $preview['new_total_collectable_amount'],
             ];
 
             $isAssignedToRider = in_array($shipment->status, [

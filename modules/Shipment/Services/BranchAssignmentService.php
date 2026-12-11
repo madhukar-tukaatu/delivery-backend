@@ -113,6 +113,37 @@ final class BranchAssignmentService
 
         /*
         |--------------------------------------------------------------------------
+        | LINKED SUB-BRANCH OR GEO-MATCHED SUB-BRANCH
+        |--------------------------------------------------------------------------
+        */
+
+        if ($pickupLocation) {
+            $linkedSubBranchId = ! empty($pickupLocation->sub_branch_id)
+                ? (int) $pickupLocation->sub_branch_id
+                : null;
+
+            if ($linkedSubBranchId !== null) {
+                $linkedSubBranch = $this->findActiveBranch($linkedSubBranchId);
+                if ($linkedSubBranch) {
+                    return $this->asBranchPayload($linkedSubBranch);
+                }
+            }
+        }
+
+        if ($lat !== null && $lng !== null) {
+            $geo = $this->nearestBranch(
+                lat: (float) $lat,
+                lng: (float) $lng,
+                city: $city,
+                area: $area,
+            );
+            if (! empty($geo['sub_branch_id'])) {
+                return $geo;
+            }
+        }
+
+        /*
+        |--------------------------------------------------------------------------
         | LINKED MAIN BRANCH
         |--------------------------------------------------------------------------
         */

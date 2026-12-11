@@ -1016,6 +1016,111 @@ final class ShipmentController extends Controller
         );
     }
 
+    public function revertStatus(
+        Request $request,
+        Shipment $shipment,
+        \Modules\Tracking\Services\TrackingService $tracking
+    ) {
+        $user = $request->user();
+        if (! $user || ! $user->hasAnyRole(['super_admin', 'admin'])) {
+            return ApiResponse::error('Only Super Admin or Main Admin can revert shipment status.', 403);
+        }
+
+        $data = $request->validate([
+            'target_status' => ['required', 'string', 'in:delivery_failed,sorted_for_delivery,awaiting_pickup'],
+            'reason' => ['required', 'string', 'min:3', 'max:500'],
+        ]);
+
+        if (in_array(strtolower((string) $shipment->settlement_status), ['settled', 'processing'], true)) {
+            return ApiResponse::error('Cannot revert a shipment that is already settled or processing settlement.', 422);
+        }
+
+        $targetStatus = $data['target_status'];
+        $reason = trim($data['reason']);
+        $previousStatus = (string) $shipment->status;
+
+        \Illuminate\Support\Facades\DB::transaction(function () use ($shipment, $targetStatus, $reason, $previousStatus, $user, $tracking): void {
+            $updates = [
+                'status' => $targetStatus,
+                'merchant_status' => \App\Enums\CourierStatus::merchantStatus($targetStatus),
+            ];
+            if ($previousStatus === \App\Enums\CourierStatus::DELIVERED) {
+                $updates['delivered_at'] = null;
+                $updates['pod_status'] = 'pending';
+                $updates['settlement_status'] = 'pending';
+            }
+            $shipment->update($updates);
+
+            if ($targetStatus === \App\Enums\CourierStatus::DELIVERY_FAILED) {
+                $delivery = \Modules\Delivery\Models\DeliveryAssignment::query()
+                    ->where('shipment_id', $shipment->id)
+                    ->latest('id')
+                    ->first();
+                if ($delivery) {
+                    $delivery->update([
+                        'status' => 'failed',
+                        'delivered_at' => null,
+                        'failed_at' => now(),
+                        'failure_reason' => $reason,
+                        'remarks' => "Reverted by {$user->name}: {$reason}",
+                    ]);
+                }
+            } elseif ($targetStatus === \App\Enums\CourierStatus::SORTED_FOR_DELIVERY) {
+                $delivery = \Modules\Delivery\Models\DeliveryAssignment::query()
+                    ->where('shipment_id', $shipment->id)
+                    ->latest('id')
+                    ->first();
+                if ($delivery && in_array($delivery->status, ['delivered', 'failed', 'cancelled'], true)) {
+                    $delivery->update([
+                        'status' => 'pending',
+                        'delivered_at' => null,
+                        'failed_at' => null,
+                        'remarks' => "Reverted by {$user->name}: {$reason}",
+                    ]);
+                }
+            } elseif ($targetStatus === \App\Enums\CourierStatus::AWAITING_PICKUP) {
+                \Modules\Pickup\Models\PickupRequest::query()
+                    ->where('shipment_id', $shipment->id)
+                    ->latest('id')
+                    ->limit(1)
+                    ->update(['status' => 'pending']);
+            }
+
+            if ($previousStatus === \App\Enums\CourierStatus::DELIVERED) {
+                $runItems = \Modules\Delivery\Models\DeliveryRunItem::query()
+                    ->where('shipment_id', $shipment->id)
+                    ->where('status', \Modules\Delivery\Models\DeliveryRunItem::STATUS_DELIVERED)
+                    ->get();
+                $runService = app(\Modules\Delivery\Services\DeliveryRunService::class);
+                foreach ($runItems as $runItem) {
+                    $runItem->update([
+                        'status' => $targetStatus === \App\Enums\CourierStatus::DELIVERY_FAILED
+                            ? \Modules\Delivery\Models\DeliveryRunItem::STATUS_FAILED
+                            : \Modules\Delivery\Models\DeliveryRunItem::STATUS_QUEUED,
+                        'delivered_at' => null,
+                        'failed_at' => $targetStatus === \App\Enums\CourierStatus::DELIVERY_FAILED ? now() : null,
+                        'outcome' => $targetStatus === \App\Enums\CourierStatus::DELIVERY_FAILED ? 'failed' : null,
+                    ]);
+                    if ($runItem->run) {
+                        $runService->recount($runItem->run);
+                    }
+                }
+            }
+
+            $tracking->record(
+                $shipment->fresh(),
+                $targetStatus,
+                "Status reverted from {$previousStatus} to {$targetStatus} by {$user->name}: {$reason}",
+                $user->id
+            );
+        });
+
+        return ApiResponse::success(
+            $shipment->fresh(),
+            "Shipment status reverted to {$targetStatus}."
+        );
+    }
+
     public function reconcile(
         Request $request,
         Shipment $shipment,

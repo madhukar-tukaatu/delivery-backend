@@ -776,6 +776,7 @@ final class GatewayPickupService
 
             'pickup_sub_branch_id' =>
                 $pickupLocation->sub_branch_id
+                ?? app(\Modules\Shipment\Services\BranchAssignmentService::class)->resolveOrigin($merchant, $pickupLocation)['sub_branch_id']
                 ?? null,
 
             /*

@@ -29,7 +29,7 @@ class ReverseReturnService
             $fee = round((float) ($data['reverse_shipping_fee'] ?? 0), 2);
             $return = ShipmentReturn::create([
                 'shipment_id'=>$shipment->id, 'merchant_id'=>$shipment->merchant_id,
-                'store_return_id'=>$data['store_return_id'], 'tracking_number'=>'RET-'.Str::upper((string) Str::uuid()),
+                'store_return_id'=>$data['store_return_id'], 'tracking_number'=>$shipment->tracking_number,
                 'kind'=>$kind, 'status'=>$kind === 'customer_return' ? 'requested' : 'awaiting_branch',
                 'reason'=>$data['reason'], 'items'=>$data['items'], 'evidence'=>$data['evidence'] ?? null,
                 'route_branch_ids'=>$path, 'current_branch_id'=>$at,
@@ -168,7 +168,7 @@ class ReverseReturnService
         $payload = [
             'event_id'=>'return_'.$return->id.'_'.$return->event_version,
             'event'=>$event, 'occurred_at'=>now()->toIso8601String(), 'merchant_id'=>$return->merchant_id,
-            'shipment'=>['id'=>$return->shipment_id,'tracking_number'=>$return->kind === 'customer_return' ? $return->tracking_number : $return->shipment->tracking_number,
+            'shipment'=>['id'=>$return->shipment_id,'tracking_number'=>$return->shipment->tracking_number,
                 'origin_branch_id'=>(int) $return->shipment->origin_branch_id, 'destination_branch_id'=>(int) $return->shipment->destination_branch_id,
                 'current_branch_id'=>(int) $return->current_branch_id],
             'data'=>['return_id'=>$return->id,'kind'=>$return->kind,'store_return_id'=>$return->store_return_id,'status'=>$return->status,'version'=>$return->event_version,
